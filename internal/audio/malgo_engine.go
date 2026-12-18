@@ -336,14 +336,36 @@ func (e *MalgoEngine) StartCapture(deviceName string, route *AudioRoute, meter *
 	resolvedName := strings.TrimSpace(chosen.Name())
 	deviceID := chosen.ID
 
-	cfg := malgo.DefaultDeviceConfig(malgo.Capture)
-	cfg.Capture.Format = malgo.FormatF32
-	cfg.Capture.Channels = Channels
-	cfg.Capture.ShareMode = malgo.Shared // Explicit WASAPI Shared mode; never Exclusive.
-	cfg.Capture.DeviceID = deviceID.Pointer()
-	cfg.SampleRate = SampleRate
-	cfg.PeriodSizeInMilliseconds = FrameDurationMs
-	cfg.Alsa.NoMMap = 1
+	// Detect whether this capture device is natively 2-channel stereo (e.g., Steinberg UR22C,
+	// Focusrite Scarlett, etc.). Capturing stereo and applying smart mono mix avoids the -6 dB
+	// drop caused by blind (L+R)/2 averaging when a single XLR mic is plugged into Input 1 or 2.
+	captureChannels := uint32(Channels)
+	if info, infoErr := ctx.DeviceInfo(malgo.Capture, deviceID, malgo.Shared); infoErr == nil {
+		hasMono := false
+		hasStereo := false
+		for _, f := range info.Formats {
+			if f.Channels == 1 {
+				hasMono = true
+			} else if f.Channels == 2 {
+				hasStereo = true
+			}
+		}
+		if hasStereo && !hasMono {
+			captureChannels = 2
+		}
+	}
+
+	makeCaptureCfg := func(ch uint32) malgo.DeviceConfig {
+		c := malgo.DefaultDeviceConfig(malgo.Capture)
+		c.Capture.Format = malgo.FormatF32
+		c.Capture.Channels = ch
+		c.Capture.ShareMode = malgo.Shared // Explicit WASAPI Shared mode; never Exclusive.
+		c.Capture.DeviceID = deviceID.Pointer()
+		c.SampleRate = SampleRate
+		c.PeriodSizeInMilliseconds = FrameDurationMs
+		c.Alsa.NoMMap = 1
+		return c
+	}
 
 	stream := &malgoCaptureStream{
 		name:    resolvedName,
@@ -355,49 +377,71 @@ func (e *MalgoEngine) StartCapture(deviceName string, route *AudioRoute, meter *
 	var acc [FrameSamples]float32
 	accLen := 0
 	tmp := make([]float32, 2048)
+	rawStereo := make([]float32, 4096)
+	var leftEnv, rightEnv float64
+	curWL, curWR := float32(0.5), float32(0.5)
 
-	dev, err := malgo.InitDevice(ctx.Context, cfg, malgo.DeviceCallbacks{
-		Data: func(pOutput, pInput []byte, framecount uint32) {
-			n := int(framecount)
-			if n <= 0 || len(pInput) < n*4 {
-				return
-			}
-			if cap(tmp) < n {
-				tmp = make([]float32, n)
-			}
-			samples := tmp[:n]
-			BytesToFloat32LE(samples, pInput[:n*4])
-
-			offset := 0
-			for offset < n {
-				need := FrameSamples - accLen
-				take := n - offset
-				if take > need {
-					take = need
+	initWithChannels := func(ch uint32) (*malgo.Device, error) {
+		activeCh := int(ch)
+		return malgo.InitDevice(ctx.Context, makeCaptureCfg(ch), malgo.DeviceCallbacks{
+			Data: func(pOutput, pInput []byte, framecount uint32) {
+				n := int(framecount)
+				if n <= 0 || len(pInput) < n*activeCh*4 {
+					return
 				}
-				copy(acc[accLen:accLen+take], samples[offset:offset+take])
-				accLen += take
-				offset += take
-				if accLen == FrameSamples {
-					frame := acc
-					accLen = 0
-					select {
-					case stream.frameCh <- frame:
-					default:
-						// Drop oldest frame if consumer fell behind so callback never blocks.
-						select {
-						case <-stream.frameCh:
-						default:
-						}
+				if cap(tmp) < n {
+					tmp = make([]float32, n)
+				}
+				samples := tmp[:n]
+				if activeCh == 2 {
+					needFloats := n * 2
+					if cap(rawStereo) < needFloats {
+						rawStereo = make([]float32, needFloats)
+					}
+					interleaved := rawStereo[:needFloats]
+					BytesToFloat32LE(interleaved, pInput[:needFloats*4])
+					curWL, curWR, leftEnv, rightEnv = smartStereoToMono(samples, interleaved, curWL, curWR, leftEnv, rightEnv)
+				} else {
+					BytesToFloat32LE(samples, pInput[:n*4])
+				}
+
+				offset := 0
+				for offset < n {
+					need := FrameSamples - accLen
+					take := n - offset
+					if take > need {
+						take = need
+					}
+					copy(acc[accLen:accLen+take], samples[offset:offset+take])
+					accLen += take
+					offset += take
+					if accLen == FrameSamples {
+						frame := acc
+						accLen = 0
 						select {
 						case stream.frameCh <- frame:
 						default:
+							// Drop oldest frame if consumer fell behind so callback never blocks.
+							select {
+							case <-stream.frameCh:
+							default:
+							}
+							select {
+							case stream.frameCh <- frame:
+							default:
+							}
 						}
 					}
 				}
-			}
-		},
-	})
+			},
+		})
+	}
+
+	dev, err := initWithChannels(captureChannels)
+	if err != nil && captureChannels == 2 {
+		// Fall back cleanly to mono if 2-channel open is rejected by the driver.
+		dev, err = initWithChannels(Channels)
+	}
 	e.mu.Unlock()
 	if err != nil {
 		return nil, fmt.Errorf("无法打开麦克风 %q: %w", resolvedName, err)

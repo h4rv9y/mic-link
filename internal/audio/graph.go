@@ -45,22 +45,71 @@ type AudioDestination struct {
 	Enabled     bool
 }
 
-// AudioRoute connects one source to one destination with lock-free gain and mute controls.
+// AudioRoute connects one source to one destination with lock-free gain, mute,
+// and speech dynamics processing (AGC + compressor/limiter).
 type AudioRoute struct {
 	SourceID      string
 	DestinationID string
 	gainBits      atomic.Uint64
 	muted         atomic.Bool
+	processor     *VoiceProcessor
 }
 
-// NewAudioRoute creates a route initialized at 0 dB and unmuted.
+// NewAudioRoute creates a route initialized at 0 dB, unmuted, with AGC & limiter enabled.
 func NewAudioRoute(sourceID, destinationID string) *AudioRoute {
 	r := &AudioRoute{
 		SourceID:      sourceID,
 		DestinationID: destinationID,
+		processor:     NewVoiceProcessor(false, true),
 	}
 	r.SetGainDB(0)
 	return r
+}
+
+// SetAutoGain enables or disables voice-activity-aware auto gain control.
+func (r *AudioRoute) SetAutoGain(enabled bool) {
+	if r != nil && r.processor != nil {
+		r.processor.SetAutoGain(enabled)
+	}
+}
+
+// AutoGain reports whether auto gain control is enabled on this route.
+func (r *AudioRoute) AutoGain() bool {
+	if r == nil || r.processor == nil {
+		return false
+	}
+	return r.processor.AutoGain()
+}
+
+// SetLimiter enables or disables the compressor/limiter on this route.
+func (r *AudioRoute) SetLimiter(enabled bool) {
+	if r != nil && r.processor != nil {
+		r.processor.SetLimiter(enabled)
+	}
+}
+
+// Limiter reports whether the compressor/limiter is enabled on this route.
+func (r *AudioRoute) Limiter() bool {
+	if r == nil || r.processor == nil {
+		return false
+	}
+	return r.processor.Limiter()
+}
+
+// CurrentAGCGainDB returns the live AGC gain currently applied in dB.
+func (r *AudioRoute) CurrentAGCGainDB() float64 {
+	if r == nil || r.processor == nil {
+		return 0
+	}
+	return r.processor.CurrentAGCGainDB()
+}
+
+// CurrentLimiterReductionDB returns recent limiter gain reduction in dB (>= 0).
+func (r *AudioRoute) CurrentLimiterReductionDB() float64 {
+	if r == nil || r.processor == nil {
+		return 0
+	}
+	return r.processor.CurrentLimiterReductionDB()
 }
 
 // SetGainDB sets the route gain in decibels, clamped to [-24, +24].
@@ -88,9 +137,13 @@ func (r *AudioRoute) Muted() bool {
 	return r.muted.Load()
 }
 
-// Process applies this route's gain and mute to float32 samples in-place.
+// Process applies this route's dynamics (AGC/limiter), manual gain, and mute in-place.
 func (r *AudioRoute) Process(samples []float32) {
 	if r == nil {
+		return
+	}
+	if r.processor != nil {
+		r.processor.Process(samples, r.GainDB(), r.Muted())
 		return
 	}
 	ApplyGainAndMute(samples, r.GainDB(), r.Muted())

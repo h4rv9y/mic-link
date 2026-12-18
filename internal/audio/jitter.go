@@ -6,12 +6,16 @@ import (
 )
 
 const (
-	// TargetJitterFrames is the target playout depth: 50 ms (5 x 10ms frames).
+	// TargetJitterFrames is the initial low-latency playout depth: 50 ms (5 x 10ms frames).
 	TargetJitterFrames = 5
-	// MaxJitterFrames is the upper playout bound: 110 ms (11 x 10ms frames).
-	MaxJitterFrames = 11
+	// MaxAdaptiveTargetFrames is the upper adaptive target when Wi-Fi spikes occur: 110 ms.
+	MaxAdaptiveTargetFrames = 11
+	// MaxJitterFrames is the hard upper playout bound before dropping oldest packets: 160 ms.
+	MaxJitterFrames = 16
 	// jitterSlots is a power-of-two slot ring larger than MaxJitterFrames.
-	jitterSlots = 32
+	jitterSlots = 64
+	// fadeSamples is a 2 ms fade-in / fade-out (96 samples @ 48 kHz) to prevent clicks on underrun.
+	fadeSamples = 96
 )
 
 // JitterStats summarizes network playout health for a receive session.
@@ -40,18 +44,23 @@ type jitterSlot struct {
 }
 
 // JitterBuffer buffers incoming 10ms mono float32 frames, handles reordering,
-// drops late/overflowing packets, and outputs silence on underrun.
+// adapts to Wi-Fi burst jitter, drops late/overflowing packets, and smoothly fades
+// to silence on underrun without audible clicks or replaying old audio.
 type JitterBuffer struct {
 	mu            sync.Mutex
 	slots         [jitterSlots]jitterSlot
 	initialized   bool
 	priming       bool
 	hasPlayedOnce bool
+	inUnderrun    bool
+	lastSample    float32
 	nextSeq       uint32
 	highestSeq    uint32
 	buffered      int
 	targetFrames  int
+	reprimeFrames int
 	maxFrames     int
+	cleanStreak   int
 
 	packetsReceived uint64
 	packetsLost     uint64
@@ -60,16 +69,17 @@ type JitterBuffer struct {
 	lastPacketAt    time.Time
 }
 
-// NewJitterBuffer creates a bounded jitter buffer with 50ms target / 110ms max depth.
+// NewJitterBuffer creates an adaptive bounded jitter buffer (50–110 ms target, 160 ms max).
 func NewJitterBuffer() *JitterBuffer {
 	return &JitterBuffer{
-		targetFrames: TargetJitterFrames,
-		maxFrames:    MaxJitterFrames,
-		priming:      true,
+		targetFrames:  TargetJitterFrames,
+		reprimeFrames: TargetJitterFrames,
+		maxFrames:     MaxJitterFrames,
+		priming:       true,
 	}
 }
 
-// Reset clears buffered audio (e.g. on session resume) while preserving cumulative counters if desired.
+// Reset clears buffered audio (e.g. on session resume).
 func (jb *JitterBuffer) Reset() {
 	jb.mu.Lock()
 	for i := range jb.slots {
@@ -78,7 +88,12 @@ func (jb *JitterBuffer) Reset() {
 	jb.initialized = false
 	jb.priming = true
 	jb.hasPlayedOnce = false
+	jb.inUnderrun = false
+	jb.lastSample = 0
 	jb.buffered = 0
+	jb.targetFrames = TargetJitterFrames
+	jb.reprimeFrames = TargetJitterFrames
+	jb.cleanStreak = 0
 	jb.mu.Unlock()
 }
 
@@ -120,7 +135,7 @@ func (jb *JitterBuffer) PushFloat32(seq uint32, samples []float32) {
 		if !jb.hasPlayedOnce && jb.priming && -diffFromNext < int32(jb.maxFrames) {
 			jb.nextSeq = seq
 			jb.storeSlotLocked(seq, samples)
-			if jb.buffered >= jb.targetFrames {
+			if jb.buffered >= jb.reprimeFrames {
 				jb.priming = false
 			}
 			return
@@ -139,6 +154,7 @@ func (jb *JitterBuffer) PushFloat32(seq uint32, samples []float32) {
 		jb.nextSeq = seq
 		jb.highestSeq = seq
 		jb.priming = true
+		jb.reprimeFrames = jb.targetFrames
 		jb.storeSlotLocked(seq, samples)
 		return
 	}
@@ -163,7 +179,7 @@ func (jb *JitterBuffer) PushFloat32(seq uint32, samples []float32) {
 		}
 	}
 
-	if jb.priming && jb.buffered >= jb.targetFrames {
+	if jb.priming && jb.buffered >= jb.reprimeFrames {
 		jb.priming = false
 	}
 }
@@ -189,14 +205,29 @@ func (jb *JitterBuffer) PopFrame(dst []float32) bool {
 	defer jb.mu.Unlock()
 
 	if !jb.initialized || jb.buffered == 0 {
+		if jb.hasPlayedOnce && !jb.inUnderrun {
+			// Adaptively raise target depth to absorb recurring Wi-Fi jitter spikes.
+			if jb.targetFrames < MaxAdaptiveTargetFrames {
+				jb.targetFrames += 2
+				if jb.targetFrames > MaxAdaptiveTargetFrames {
+					jb.targetFrames = MaxAdaptiveTargetFrames
+				}
+			}
+			// Re-prime quickly (30-40ms) while letting bursts fill up to targetFrames.
+			jb.reprimeFrames = jb.targetFrames
+			if jb.reprimeFrames > 4 {
+				jb.reprimeFrames = 4
+			}
+			jb.cleanStreak = 0
+		}
 		jb.priming = true
-		zeroFloat32(dst[:FrameSamples])
+		jb.writeFadeOutSilenceLocked(dst[:FrameSamples])
 		return false
 	}
 
 	if jb.priming {
-		if jb.buffered < jb.targetFrames {
-			zeroFloat32(dst[:FrameSamples])
+		if jb.buffered < jb.reprimeFrames {
+			jb.writeFadeOutSilenceLocked(dst[:FrameSamples])
 			return false
 		}
 		jb.priming = false
@@ -209,6 +240,22 @@ func (jb *JitterBuffer) PopFrame(dst []float32) bool {
 		jb.buffered--
 		jb.nextSeq++
 		jb.hasPlayedOnce = true
+
+		if jb.inUnderrun {
+			// Smooth 2ms fade-in from silence to avoid audible clicks.
+			for i := 0; i < fadeSamples && i < FrameSamples; i++ {
+				dst[i] *= float32(i) / float32(fadeSamples)
+			}
+			jb.inUnderrun = false
+		}
+		jb.lastSample = dst[FrameSamples-1]
+
+		// Gradually relax adaptive target back down during clean streaming (~5s streak).
+		jb.cleanStreak++
+		if jb.cleanStreak >= 500 && jb.targetFrames > TargetJitterFrames {
+			jb.targetFrames--
+			jb.cleanStreak = 0
+		}
 		return true
 	}
 
@@ -219,8 +266,22 @@ func (jb *JitterBuffer) PopFrame(dst []float32) bool {
 	} else {
 		jb.priming = true
 	}
-	zeroFloat32(dst[:FrameSamples])
+	jb.cleanStreak = 0
+	jb.writeFadeOutSilenceLocked(dst[:FrameSamples])
 	return false
+}
+
+func (jb *JitterBuffer) writeFadeOutSilenceLocked(dst []float32) {
+	zeroFloat32(dst)
+	if !jb.inUnderrun && jb.lastSample != 0 {
+		// Smooth 2ms ramp down from lastSample to 0 so underruns don't click.
+		start := jb.lastSample
+		for i := 0; i < fadeSamples && i < len(dst); i++ {
+			dst[i] = start * float32(fadeSamples-1-i) / float32(fadeSamples)
+		}
+		jb.lastSample = 0
+	}
+	jb.inUnderrun = true
 }
 
 // Stats returns a snapshot of jitter buffer counters and current depth in ms.

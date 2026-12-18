@@ -458,6 +458,13 @@ func (a *App) connectedPage() {
 				ui.Text(func() string { return formatGain(a.Gain.Get()) }).Style(s.FontSize(11), muted, s.Width(48), s.TextAlign(s.End))
 			})
 
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Align(s.Center), s.Padding(12, 0, 0)).Children(func() {
+				dspToggleChip("自动音量", a.AutoGain)
+				dspToggleChip("防爆音压限", a.Limiter)
+				ui.Spacer()
+				ui.Text(a.LiveDSPStatus).Style(s.FontSize(10), muted, oneLine)
+			})
+
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Padding(20, 0, 0)).Children(func() {
 				ui.Button("设备列表").Style(quietButton).OnClick(a.Home)
 				ui.Button("设备检查").Style(quietButton).OnClick(a.OpenSettings)
@@ -684,6 +691,27 @@ func statSignalLabel(value, label *ui.Signal[string]) {
 	ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Start), s.Gap(4)).Children(func() {
 		ui.Text(value).Style(s.FontSize(14), bold, oneLine)
 		ui.Text(label).Style(s.FontSize(10), muted, s.MaxLines(2))
+	})
+}
+
+func dspToggleChip(label string, enabled *ui.Signal[bool]) {
+	ui.Dynamic(func() {
+		on := enabled.Get()
+		style := s.Of(
+			s.MinHeight(30), s.Padding(0, 10), s.Gap(6), s.Radius(999),
+			s.FontSize(11), s.Background(paper), s.TextColor(mutedText),
+			s.BorderWidth(1), s.BorderColor(s.Hex("#BACBD3")),
+			s.Hover(s.Background(soft)),
+		)
+		dotColor := s.Color(s.Hex("#9CABB2"))
+		if on {
+			style = s.Of(style, s.Background(successSoft), s.TextColor(successText), s.BorderColor(s.Hex("#8DB9A4")), s.FontWeight(s.Semibold))
+			dotColor = successText
+		}
+		ui.Button("").Label(label).Style(style).OnClick(func() { enabled.Set(!enabled.Peek()) }).Children(func() {
+			statusDot(dotColor)
+			ui.Text(label)
+		})
 	})
 }
 

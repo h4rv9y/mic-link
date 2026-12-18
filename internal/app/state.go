@@ -76,6 +76,10 @@ type Session struct {
 	Total               string
 	GainDB              float64
 	Muted               bool
+	AutoGain            bool
+	Limiter             bool
+	AGCGainDB           float64
+	LimiterReductionDB  float64
 	Levels              [audio.MeterBarCount]float32
 	AutoReconnectActive bool
 	StatusMessage       string
@@ -106,6 +110,10 @@ func sessionFromSnapshot(s *session.SessionSnapshot) *Session {
 		Total:               s.TotalText,
 		GainDB:              s.GainDB,
 		Muted:               s.Muted,
+		AutoGain:            s.AutoGain,
+		Limiter:             s.Limiter,
+		AGCGainDB:           s.AGCGainDB,
+		LimiterReductionDB:  s.LimiterReductionDB,
 		Levels:              s.Levels,
 		AutoReconnectActive: s.AutoReconnectActive,
 		StatusMessage:       s.StatusMessage,
@@ -209,6 +217,7 @@ type App struct {
 	LiveRate             *ui.Signal[string]
 	LiveTotal            *ui.Signal[string]
 	LiveLevels           *ui.Signal[[audio.MeterBarCount]float32]
+	LiveDSPStatus        *ui.Signal[string]
 	LivePendingCountdown *ui.Signal[string]
 	LiveAuthCountdown    *ui.Signal[string]
 
@@ -224,6 +233,8 @@ type App struct {
 	InputDevice      *ui.Signal[string]
 	AutoReconnect    *ui.Signal[bool]
 	DiscoveryEnabled *ui.Signal[bool]
+	AutoGain         *ui.Signal[bool]
+	Limiter          *ui.Signal[bool]
 	Gain             *ui.Signal[float64]
 	Muted            *ui.Signal[bool]
 
@@ -263,6 +274,7 @@ func New() (*App, error) {
 		LiveRate:             ui.NewSignal("0.0 kB/s"),
 		LiveTotal:            ui.NewSignal("累计 0.0 kB"),
 		LiveLevels:           ui.NewSignal([audio.MeterBarCount]float32{}),
+		LiveDSPStatus:        ui.NewSignal(""),
 		LivePendingCountdown: ui.NewSignal("剩余 00:30"),
 		LiveAuthCountdown:    ui.NewSignal("00:30"),
 		Direction:            ui.NewSignal(session.DirectionInbound),
@@ -275,6 +287,8 @@ func New() (*App, error) {
 		InputDevice:          ui.NewSignal(""),
 		AutoReconnect:        ui.NewSignal(true),
 		DiscoveryEnabled:     ui.NewSignal(true),
+		AutoGain:             ui.NewSignal(true),
+		Limiter:              ui.NewSignal(true),
 		Gain:                 ui.NewSignal(0.0),
 		Muted:                ui.NewSignal(false),
 	}
@@ -295,6 +309,8 @@ func New() (*App, error) {
 	a.InputDevice.Set(initial.Config.InputDeviceName)
 	a.AutoReconnect.Set(initial.Config.AutoReconnect)
 	a.DiscoveryEnabled.Set(initial.Config.DiscoveryEnabled)
+	a.AutoGain.Set(initial.Config.AutoGainEnabled())
+	a.Limiter.Set(initial.Config.LimiterEnabled())
 	a.syncingControls = false
 	a.applySnapshot(initial)
 
@@ -504,7 +520,24 @@ func (a *App) updateLiveTelemetry(s *Session) {
 	a.LiveRate.Set(s.Rate)
 	a.LiveTotal.Set("累计 " + s.Total)
 	a.LiveLevels.Set(s.Levels)
+	a.LiveDSPStatus.Set(formatDSPStatus(s))
 	a.LivePendingCountdown.Set(fmt.Sprintf("剩余 00:%02d", s.PendingRemainingSec))
+}
+
+func formatDSPStatus(s *Session) string {
+	if s == nil || s.Muted {
+		return ""
+	}
+	if s.AutoGain {
+		if s.Limiter && s.LimiterReductionDB >= 1.0 {
+			return fmt.Sprintf("AGC %+.0f dB · 压限中", s.AGCGainDB)
+		}
+		return fmt.Sprintf("AGC %+.0f dB", s.AGCGainDB)
+	}
+	if s.Limiter && s.LimiterReductionDB >= 1.0 {
+		return fmt.Sprintf("压限 -%.0f dB", s.LimiterReductionDB)
+	}
+	return ""
 }
 
 func (a *App) syncControlsFromSession(s *Session) {
