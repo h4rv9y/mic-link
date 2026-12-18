@@ -1,22 +1,24 @@
 package app
 
 import (
-	"time"
+	"fmt"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/h4rv9y/mic-link/internal/audio"
 )
 
 func (a *App) settingsPage() {
 	ui.Column().Style(viewStyle).Children(func() {
 		backRow("返回", a.CloseSettings)
-		pageHeading("设置与设备检查", a.DisplayName.Peek()+" · Windows")
+		pageHeading("设置与设备检查", a.DisplayName.Peek()+" · "+a.Platform)
 		settingsGroup("本机", func() {
 			settingRow("显示名称", func() {
 				ui.TextInput(a.DisplayName).Label("本机显示名称").Style(s.Width(210))
 			})
 			settingRow("默认麦克风", func() {
-				ui.Select(a.InputDevice, []string{"内置麦克风", "USB Audio Device", "外置声卡 · 输入 1"}).Label("默认麦克风").Style(s.Width(210))
+				ui.Select(a.InputDevice, a.InputOptions).Label("默认麦克风").Style(s.Width(210))
 			})
 		})
 		settingsGroup("连接", func() {
@@ -27,17 +29,64 @@ func (a *App) settingsPage() {
 				ui.Switch(a.AutoReconnect, "").Label("网络恢复后自动重连")
 			})
 			settingRow("音频 / 控制端口", func() {
-				ui.Text("UDP 5000 / TCP 5001").Style(s.FontSize(11), muted)
+				ui.Text(func() string {
+					return formatPorts(a.AudioPort.Get(), a.ControlPort.Get())
+				}).Style(s.FontSize(11), muted)
 			})
 		})
 		settingsGroup("设备检查", func() {
-			checkRow("物理麦克风已就绪")
-			checkRow(virtualDriverName() + " 输出可用 · 48 kHz")
-			checkRow("麦克风权限已允许")
+			ui.Dynamic(func() {
+				diag := a.Diagnostics.Get()
+
+				// 1. Physical microphone check
+				if diag.MicReady() {
+					micCount := len(diag.PhysicalMics)
+					if micCount > 0 {
+						checkRowStatus(fmt.Sprintf("物理麦克风已就绪（检测到 %d 个设备）", micCount), "ok")
+					} else {
+						checkRowStatus("音频输入设备已就绪", "ok")
+					}
+				} else {
+					checkRowStatus("未检测到可用的物理麦克风", "error")
+				}
+
+				// 2. Virtual driver check (BlackHole / VB-CABLE)
+				if diag.VirtualReady() {
+					checkRowStatus(diag.VirtualDriverDetail, "ok")
+				} else if diag.VirtualDriverStatus == audio.DriverNotInstalled {
+					checkRowStatus(diag.VirtualDriverDetail, "warn")
+				} else {
+					checkRowStatus(diag.VirtualDriverDetail, "error")
+				}
+
+				// 3. OS Microphone permission check
+				switch diag.PermissionState {
+				case audio.PermissionGranted:
+					checkRowStatus(diag.PermissionDetail, "ok")
+				case audio.PermissionDenied:
+					ui.Row().Style(s.Width(s.Fill), s.MinHeight(39), s.Gap(8)).Children(func() {
+						ui.Box().Style(s.TextColor(dangerText)).Children(func() { icon(alertIcon, 15) })
+						ui.Text(diag.PermissionDetail).Style(s.Grow(1), s.FontSize(11), s.TextColor(dangerText), s.LineHeight(1.4))
+						ui.Button("打开系统设置").Style(quietButton, s.MinHeight(30), s.Padding(0, 8), s.FontSize(11)).OnClick(a.RequestOrOpenMicPermission)
+					})
+				default:
+					ui.Row().Style(s.Width(s.Fill), s.MinHeight(39), s.Gap(8)).Children(func() {
+						ui.Box().Style(s.TextColor(warningText)).Children(func() { icon(alertIcon, 15) })
+						ui.Text(diag.PermissionDetail).Style(s.Grow(1), s.FontSize(11), s.TextColor(warningText), s.LineHeight(1.4))
+						ui.Button("请求权限").Style(quietButton, s.MinHeight(30), s.Padding(0, 8), s.FontSize(11)).OnClick(a.RequestOrOpenMicPermission)
+					})
+				}
+
+				// 4. Control port listener status
+				if errMsg := a.ControlListenError.Get(); errMsg != "" {
+					checkRowStatus(errMsg, "error")
+				} else {
+					checkRowStatus(fmt.Sprintf("控制通道监听正常 · TCP %d", a.ControlPort.Get()), "ok")
+				}
+			})
+
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Padding(16, 0, 4)).Children(func() {
-				ui.Button("").Style(buttonBase, s.MinHeight(38), s.FontSize(11)).OnClick(func() {
-					a.toast("界面预览：此处将打开 " + virtualDriverName() + " 官方安装页面")
-				}).Children(func() {
+				ui.Button("").Style(buttonBase, s.MinHeight(38), s.FontSize(11)).OnClick(a.OpenVirtualInstallPage).Children(func() {
 					ui.Text("官方安装指引")
 					icon(externalIcon, 13)
 				})
@@ -46,20 +95,10 @@ func (a *App) settingsPage() {
 						return "正在检测…"
 					}
 					return "重新检测"
-				}).Disabled(func() bool { return a.DriverCheck.Get() == "checking" }).Style(buttonBase, s.MinHeight(38), s.FontSize(11)).OnClick(func() {
-					a.DriverCheck.Set("checking")
-					a.later(900*time.Millisecond, func() {
-						a.DriverCheck.Set("ready")
-						a.toast("检测完成：麦克风、权限和虚拟声卡均可用")
-					})
-				}).Children(func() {
+				}).Disabled(func() bool { return a.DriverCheck.Get() == "checking" }).Style(buttonBase, s.MinHeight(38), s.FontSize(11)).OnClick(a.RefreshDiagnostics).Children(func() {
 					icon(refreshIcon, 13)
 				})
 			})
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Padding(22, 0, 4)).Children(func() {
-			ui.Spacer()
-			ui.Button("重置界面预览").Style(quietButton, s.MinHeight(36), s.FontSize(11)).OnClick(a.Reset)
 		})
 	})
 }
@@ -78,9 +117,19 @@ func settingRow(label string, control func()) {
 	})
 }
 
-func checkRow(label string) {
+func checkRowStatus(label, level string) {
+	color := s.Color(s.Hex("#395F50"))
+	img := checkIcon
+	switch level {
+	case "warn":
+		color = warningText
+		img = alertIcon
+	case "error":
+		color = dangerText
+		img = alertIcon
+	}
 	ui.Row().Style(s.Width(s.Fill), s.MinHeight(39), s.Gap(8)).Children(func() {
-		ui.Box().Style(s.TextColor(s.Hex("#395F50"))).Children(func() { icon(checkIcon, 15) })
-		ui.Text(label).Style(s.FontSize(11), s.TextColor(s.Hex("#395F50")))
+		ui.Box().Style(s.TextColor(color)).Children(func() { icon(img, 15) })
+		ui.Text(label).Style(s.Grow(1), s.FontSize(11), s.TextColor(color), s.LineHeight(1.4))
 	})
 }

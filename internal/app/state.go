@@ -1,49 +1,216 @@
 package app
 
 import (
-	"runtime"
+	"context"
+	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/h4rv9y/mic-link/internal/audio"
+	"github.com/h4rv9y/mic-link/internal/config"
+	"github.com/h4rv9y/mic-link/internal/discovery"
+	"github.com/h4rv9y/mic-link/internal/session"
 )
 
 type Device struct {
-	ID           string
-	Name         string
-	IP           string
-	Platform     string
-	Online       bool
-	VirtualReady bool
+	ID                string
+	Name              string
+	IP                string
+	ControlPort       int
+	AudioPort         int
+	Platform          string
+	Online            bool
+	VirtualReady      bool
+	VirtualDriverName string
+}
+
+func deviceFromPeer(p discovery.Peer) Device {
+	return Device{
+		ID:                p.ID,
+		Name:              p.Name,
+		IP:                p.IP,
+		ControlPort:       p.ControlPort,
+		AudioPort:         p.AudioPort,
+		Platform:          p.Platform,
+		Online:            p.Online,
+		VirtualReady:      p.VirtualReady,
+		VirtualDriverName: p.VirtualDriverName,
+	}
+}
+
+func (d Device) toPeer() discovery.Peer {
+	return discovery.Peer{
+		ID:                d.ID,
+		Name:              d.Name,
+		IP:                d.IP,
+		ControlPort:       d.ControlPort,
+		AudioPort:         d.AudioPort,
+		Platform:          d.Platform,
+		Online:            d.Online,
+		VirtualReady:      d.VirtualReady,
+		VirtualDriverName: d.VirtualDriverName,
+	}
 }
 
 type Session struct {
-	Peer         Device
-	Direction    string
-	ReceiveMode  string
-	ID           string
-	Source       string
-	SourceDetail string
-	Output       string
-	OutputDetail string
-	Duration     string
-	RTT          string
-	PacketLoss   string
-	Format       string
-	Rate         string
-	Total        string
+	Peer                Device
+	Direction           string
+	ReceiveMode         string
+	ID                  string
+	State               string
+	Source              string
+	SourceDetail        string
+	Output              string
+	OutputDetail        string
+	Duration            string
+	PendingRemainingSec int
+	RTT                 string
+	PacketLoss          string
+	BufferDepthMs       int
+	Format              string
+	Rate                string
+	Total               string
+	GainDB              float64
+	Muted               bool
+	Levels              [audio.MeterBarCount]float32
+	AutoReconnectActive bool
+	StatusMessage       string
+	EchoWarning         bool
+}
+
+func sessionFromSnapshot(s *session.SessionSnapshot) *Session {
+	if s == nil {
+		return nil
+	}
+	return &Session{
+		Peer:                deviceFromPeer(s.Peer),
+		Direction:           s.Direction,
+		ReceiveMode:         s.ReceiveMode,
+		ID:                  s.RequestID,
+		State:               s.State,
+		Source:              s.Source,
+		SourceDetail:        s.SourceDetail,
+		Output:              s.Output,
+		OutputDetail:        s.OutputDetail,
+		Duration:            s.Duration,
+		PendingRemainingSec: s.PendingRemainingSec,
+		RTT:                 s.RTTText,
+		PacketLoss:          s.PacketLossText,
+		BufferDepthMs:       s.BufferDepthMs,
+		Format:              s.FormatText,
+		Rate:                s.RateText,
+		Total:               s.TotalText,
+		GainDB:              s.GainDB,
+		Muted:               s.Muted,
+		Levels:              s.Levels,
+		AutoReconnectActive: s.AutoReconnectActive,
+		StatusMessage:       s.StatusMessage,
+		EchoWarning:         s.EchoWarning,
+	}
+}
+
+// sessionStructEqual compares only structural fields so high-frequency stats/levels
+// do not recreate interactive controls (sliders, selects, buttons) at 12.5 Hz.
+func sessionStructEqual(a, b *Session) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.ID == b.ID &&
+		a.State == b.State &&
+		a.Direction == b.Direction &&
+		a.ReceiveMode == b.ReceiveMode &&
+		a.Peer.ID == b.Peer.ID &&
+		a.Peer.Name == b.Peer.Name &&
+		a.Peer.IP == b.Peer.IP &&
+		a.Source == b.Source &&
+		a.SourceDetail == b.SourceDetail &&
+		a.Output == b.Output &&
+		a.OutputDetail == b.OutputDetail &&
+		a.AutoReconnectActive == b.AutoReconnectActive &&
+		a.StatusMessage == b.StatusMessage &&
+		a.EchoWarning == b.EchoWarning
+}
+
+func pendingAuthStructEqual(a, b *session.PendingAuth) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.RequestID == b.RequestID &&
+		a.SessionID == b.SessionID &&
+		a.Direction == b.Direction &&
+		a.ReceiveMode == b.ReceiveMode &&
+		a.Peer.Name == b.Peer.Name &&
+		a.Source == b.Source &&
+		a.Output == b.Output
+}
+
+func diagnosticsEqual(a, b audio.Diagnostics) bool {
+	return a.VirtualDriverStatus == b.VirtualDriverStatus &&
+		a.VirtualDriverName == b.VirtualDriverName &&
+		a.VirtualInputName == b.VirtualInputName &&
+		a.VirtualDriverDetail == b.VirtualDriverDetail &&
+		a.PermissionState == b.PermissionState &&
+		a.PermissionDetail == b.PermissionDetail &&
+		a.AudioInitError == b.AudioInitError &&
+		len(a.PhysicalMics) == len(b.PhysicalMics) &&
+		len(a.AllCaptureDevices) == len(b.AllCaptureDevices)
+}
+
+func resultEqual(a, b *session.ResultEvent) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.RequestID == b.RequestID &&
+		a.Kind == b.Kind &&
+		a.Message == b.Message &&
+		a.OccurredAt.Equal(b.OccurredAt)
 }
 
 type App struct {
-	Window *mygo.Window
+	Window  *mygo.Window
+	Manager *session.Manager
 
-	Page         *ui.Signal[string]
-	PreviousPage *ui.Signal[string]
-	Devices      *ui.Signal[[]Device]
-	Target       *ui.Signal[*Device]
-	Session      *ui.Signal[*Session]
-	Result       *ui.Signal[string]
+	Platform           string
+	Page               *ui.Signal[string]
+	PreviousPage       *ui.Signal[string]
+	ActiveDirection    *ui.Signal[string]
+	Devices            *ui.Signal[[]Device]
+	DiscoveryError     *ui.Signal[string]
+	ControlListenError *ui.Signal[string]
+	ControlPort        *ui.Signal[int]
+	AudioPort          *ui.Signal[int]
+	Diagnostics        *ui.Signal[audio.Diagnostics]
+	InputOptions       *ui.Signal[[]string]
+
+	Target          *ui.Signal[*Device]
+	InboundSession  *ui.Signal[*Session]
+	OutboundSession *ui.Signal[*Session]
+	PendingAuth     *ui.Signal[*session.PendingAuth]
+	LastResult      *ui.Signal[*session.ResultEvent]
+
+	// High-frequency telemetry signals updated at ~12.5 Hz without rebuilding interactive controls.
+	LiveDuration         *ui.Signal[string]
+	LiveRTT              *ui.Signal[string]
+	LivePacketLoss       *ui.Signal[string]
+	LiveBufferDepth      *ui.Signal[string]
+	LiveRate             *ui.Signal[string]
+	LiveTotal            *ui.Signal[string]
+	LiveLevels           *ui.Signal[[audio.MeterBarCount]float32]
+	LivePendingCountdown *ui.Signal[string]
+	LiveAuthCountdown    *ui.Signal[string]
 
 	Direction     *ui.Signal[string]
 	ReceiveMode   *ui.Signal[string]
@@ -59,45 +226,353 @@ type App struct {
 	DiscoveryEnabled *ui.Signal[bool]
 	Gain             *ui.Signal[float64]
 	Muted            *ui.Signal[bool]
+
+	// UI coordination state (accessed only on UI thread except snapMu).
+	snapMu           sync.Mutex
+	pendingSnap      *session.Snapshot
+	snapScheduled    bool
+	syncingControls  bool
+	userBrowsingHome bool
+	lastResultTime   time.Time
+	lastInboundID    string
+	lastOutboundID   string
 }
 
-func initialDevices() []Device {
-	return []Device{
-		{ID: "macbook", Name: "MacBook Pro", IP: "192.168.1.20", Platform: "macOS", Online: true, VirtualReady: true},
-		{ID: "living-room", Name: "Living Room mini", IP: "192.168.1.48", Platform: "macOS", Online: false, VirtualReady: false},
+func New() (*App, error) {
+	a := &App{
+		Platform:             config.PlatformName(),
+		Page:                 ui.NewSignal("home"),
+		PreviousPage:         ui.NewSignal("home"),
+		ActiveDirection:      ui.NewSignal(session.DirectionInbound),
+		Devices:              ui.NewSignalFunc([]Device{}, slices.Equal),
+		DiscoveryError:       ui.NewSignal(""),
+		ControlListenError:   ui.NewSignal(""),
+		ControlPort:          ui.NewSignal(config.DefaultControlPort),
+		AudioPort:            ui.NewSignal(config.DefaultAudioPort),
+		Diagnostics:          ui.NewSignalFunc(audio.Diagnostics{}, diagnosticsEqual),
+		InputOptions:         ui.NewSignalFunc([]string{}, slices.Equal),
+		Target:               ui.NewSignal[*Device](nil),
+		InboundSession:       ui.NewSignalFunc[*Session](nil, sessionStructEqual),
+		OutboundSession:      ui.NewSignalFunc[*Session](nil, sessionStructEqual),
+		PendingAuth:          ui.NewSignalFunc[*session.PendingAuth](nil, pendingAuthStructEqual),
+		LastResult:           ui.NewSignalFunc[*session.ResultEvent](nil, resultEqual),
+		LiveDuration:         ui.NewSignal("00:00"),
+		LiveRTT:              ui.NewSignal("--"),
+		LivePacketLoss:       ui.NewSignal("0.0%"),
+		LiveBufferDepth:      ui.NewSignal("缓冲 0 ms"),
+		LiveRate:             ui.NewSignal("0.0 kB/s"),
+		LiveTotal:            ui.NewSignal("累计 0.0 kB"),
+		LiveLevels:           ui.NewSignal([audio.MeterBarCount]float32{}),
+		LivePendingCountdown: ui.NewSignal("剩余 00:30"),
+		LiveAuthCountdown:    ui.NewSignal("00:30"),
+		Direction:            ui.NewSignal(session.DirectionInbound),
+		ReceiveMode:          ui.NewSignal("virtual"),
+		ManualOpen:           ui.NewSignal(false),
+		Authorization:        ui.NewSignal(false),
+		Refreshing:           ui.NewSignal(false),
+		DriverCheck:          ui.NewSignal("idle"),
+		DisplayName:          ui.NewSignal(""),
+		InputDevice:          ui.NewSignal(""),
+		AutoReconnect:        ui.NewSignal(true),
+		DiscoveryEnabled:     ui.NewSignal(true),
+		Gain:                 ui.NewSignal(0.0),
+		Muted:                ui.NewSignal(false),
+	}
+
+	mgr, err := session.NewManager(session.Options{
+		OnSnapshot:     a.enqueueSnapshot,
+		OnIncomingAuth: a.handleIncomingAuthNotification,
+		OnToast:        a.toastAsync,
+	})
+	if err != nil {
+		return nil, err
+	}
+	a.Manager = mgr
+
+	initial := mgr.Snapshot()
+	a.syncingControls = true
+	a.DisplayName.Set(initial.Config.DisplayName)
+	a.InputDevice.Set(initial.Config.InputDeviceName)
+	a.AutoReconnect.Set(initial.Config.AutoReconnect)
+	a.DiscoveryEnabled.Set(initial.Config.DiscoveryEnabled)
+	a.syncingControls = false
+	a.applySnapshot(initial)
+
+	return a, nil
+}
+
+// Close releases all backend audio, discovery, and network resources.
+func (a *App) Close() error {
+	if a.Manager != nil {
+		return a.Manager.Close()
+	}
+	return nil
+}
+
+func (a *App) enqueueSnapshot(snap session.Snapshot) {
+	a.snapMu.Lock()
+	cp := snap
+	a.pendingSnap = &cp
+	if a.snapScheduled || a.Window == nil {
+		a.snapMu.Unlock()
+		return
+	}
+	a.snapScheduled = true
+	win := a.Window
+	a.snapMu.Unlock()
+
+	win.Update(func() {
+		a.snapMu.Lock()
+		latest := a.pendingSnap
+		a.pendingSnap = nil
+		a.snapScheduled = false
+		a.snapMu.Unlock()
+		if latest != nil {
+			a.applySnapshot(*latest)
+		}
+	})
+}
+
+// FlushInitialSnapshot applies any snapshot queued before Window was attached.
+func (a *App) FlushInitialSnapshot() {
+	if a.Manager == nil {
+		return
+	}
+	a.applySnapshot(a.Manager.Snapshot())
+}
+
+func (a *App) handleIncomingAuthNotification(auth session.PendingAuth) {
+	if a.Window != nil && !a.Window.IsFocused() {
+		title := auth.Peer.Name + " 请求麦克风连接"
+		body := "点击 MicLink 查看并决定是否允许"
+		if auth.Direction == session.DirectionInbound {
+			title = auth.Peer.Name + " 请求共享麦克风"
+		}
+		if n := mygo.NewNotification(mygo.NotificationOptions{
+			Title: title,
+			Body:  body,
+		}); n != nil {
+			n.Show()
+		}
 	}
 }
 
-func New() *App {
-	return &App{
-		Page:             ui.NewSignal("home"),
-		PreviousPage:     ui.NewSignal("home"),
-		Devices:          ui.NewSignalFunc(initialDevices(), slices.Equal),
-		Target:           ui.NewSignal[*Device](nil),
-		Session:          ui.NewSignal[*Session](nil),
-		Result:           ui.NewSignal(""),
-		Direction:        ui.NewSignal("in"),
-		ReceiveMode:      ui.NewSignal("virtual"),
-		ManualOpen:       ui.NewSignal(false),
-		Authorization:    ui.NewSignal(false),
-		Refreshing:       ui.NewSignal(false),
-		DriverCheck:      ui.NewSignal("idle"),
-		DisplayName:      ui.NewSignal("Windows-PC"),
-		InputDevice:      ui.NewSignal("内置麦克风"),
-		AutoReconnect:    ui.NewSignal(true),
-		DiscoveryEnabled: ui.NewSignal(true),
-		Gain:             ui.NewSignal(0.0),
-		Muted:            ui.NewSignal(false),
+func (a *App) applySnapshot(snap session.Snapshot) {
+	devices := make([]Device, 0, len(snap.Peers))
+	for _, p := range snap.Peers {
+		devices = append(devices, deviceFromPeer(p))
+	}
+	a.Devices.Set(devices)
+	a.DiscoveryError.Set(snap.DiscoveryError)
+	a.ControlListenError.Set(snap.ControlListenError)
+	a.ControlPort.Set(snap.ControlPort)
+	a.AudioPort.Set(snap.AudioPort)
+	a.Diagnostics.Set(snap.Diagnostics)
+
+	inputOpts := make([]string, 0, len(snap.Diagnostics.PhysicalMics))
+	for _, d := range snap.Diagnostics.PhysicalMics {
+		inputOpts = append(inputOpts, d.Name)
+	}
+	if len(inputOpts) == 0 {
+		for _, d := range snap.Diagnostics.AllCaptureDevices {
+			inputOpts = append(inputOpts, d.Name)
+		}
+	}
+	if len(inputOpts) == 0 {
+		inputOpts = []string{"未检测到麦克风"}
+	}
+	a.InputOptions.Set(inputOpts)
+
+	if snap.Config.InputDeviceName != "" && a.InputDevice.Peek() != snap.Config.InputDeviceName {
+		a.syncingControls = true
+		a.InputDevice.Set(snap.Config.InputDeviceName)
+		a.syncingControls = false
+	}
+
+	inSess := sessionFromSnapshot(snap.Inbound)
+	outSess := sessionFromSnapshot(snap.Outbound)
+	a.InboundSession.Set(inSess)
+	a.OutboundSession.Set(outSess)
+
+	a.PendingAuth.Set(snap.PendingAuth)
+	a.Authorization.Set(snap.PendingAuth != nil)
+	if snap.PendingAuth != nil {
+		a.LiveAuthCountdown.Set(fmt.Sprintf("00:%02d", snap.PendingAuth.RemainingSeconds))
+	}
+
+	newIn := inSess != nil && inSess.ID != a.lastInboundID
+	newOut := outSess != nil && outSess.ID != a.lastOutboundID
+	if inSess != nil {
+		a.lastInboundID = inSess.ID
+	} else {
+		a.lastInboundID = ""
+	}
+	if outSess != nil {
+		a.lastOutboundID = outSess.ID
+	} else {
+		a.lastOutboundID = ""
+	}
+	if newIn {
+		a.ActiveDirection.Set(session.DirectionInbound)
+		a.userBrowsingHome = false
+		a.syncControlsFromSession(inSess)
+	} else if newOut {
+		a.ActiveDirection.Set(session.DirectionOutbound)
+		a.userBrowsingHome = false
+		a.syncControlsFromSession(outSess)
+	}
+
+	// Update high-frequency telemetry for the currently focused session.
+	focusedRaw := inSess
+	if a.ActiveDirection.Peek() == session.DirectionOutbound {
+		if outSess != nil {
+			focusedRaw = outSess
+		}
+	} else if inSess == nil {
+		focusedRaw = outSess
+	}
+	if focusedRaw != nil {
+		a.updateLiveTelemetry(focusedRaw)
+	}
+
+	if snap.LastResult != nil && !snap.LastResult.OccurredAt.Equal(a.lastResultTime) {
+		a.lastResultTime = snap.LastResult.OccurredAt
+		a.LastResult.Set(snap.LastResult)
+		if a.Page.Peek() != "settings" {
+			a.userBrowsingHome = false
+			a.Page.Set("result")
+		}
+		return
+	}
+
+	curPage := a.Page.Peek()
+	if curPage == "settings" || curPage == "result" {
+		return
+	}
+
+	focused := focusedRaw
+	if focused != nil {
+		if a.ActiveDirection.Peek() == session.DirectionInbound && inSess == nil && outSess != nil {
+			a.ActiveDirection.Set(session.DirectionOutbound)
+			a.syncControlsFromSession(outSess)
+		} else if a.ActiveDirection.Peek() == session.DirectionOutbound && outSess == nil && inSess != nil {
+			a.ActiveDirection.Set(session.DirectionInbound)
+			a.syncControlsFromSession(inSess)
+		}
+	}
+
+	if focused == nil {
+		if curPage == "pending" || curPage == "connecting" || curPage == "connected" || curPage == "interrupted" {
+			a.Page.Set("home")
+		}
+		return
+	}
+
+	if a.userBrowsingHome && (curPage == "home" || curPage == "configure") {
+		return
+	}
+
+	switch focused.State {
+	case session.StatePending:
+		if curPage != "pending" {
+			a.Page.Set("pending")
+		}
+	case session.StateConnecting:
+		if curPage != "connecting" {
+			a.Page.Set("connecting")
+		}
+	case session.StateConnected:
+		if curPage != "connected" {
+			a.syncControlsFromSession(focused)
+			a.Page.Set("connected")
+		}
+	case session.StateInterrupted:
+		if curPage != "interrupted" {
+			a.Page.Set("interrupted")
+		}
+	}
+}
+
+func (a *App) updateLiveTelemetry(s *Session) {
+	if s == nil {
+		return
+	}
+	a.LiveDuration.Set(s.Duration)
+	a.LiveRTT.Set(s.RTT)
+	a.LivePacketLoss.Set(s.PacketLoss)
+	a.LiveBufferDepth.Set(fmt.Sprintf("缓冲 %d ms", s.BufferDepthMs))
+	a.LiveRate.Set(s.Rate)
+	a.LiveTotal.Set("累计 " + s.Total)
+	a.LiveLevels.Set(s.Levels)
+	a.LivePendingCountdown.Set(fmt.Sprintf("剩余 00:%02d", s.PendingRemainingSec))
+}
+
+func (a *App) syncControlsFromSession(s *Session) {
+	if s == nil {
+		return
+	}
+	a.syncingControls = true
+	a.Gain.Set(s.GainDB)
+	a.Muted.Set(s.Muted)
+	a.syncingControls = false
+}
+
+// FocusedSession returns the currently focused active session (reactive via Get).
+func (a *App) FocusedSession() *Session {
+	dir := a.ActiveDirection.Get()
+	if dir == session.DirectionOutbound {
+		if s := a.OutboundSession.Get(); s != nil {
+			return s
+		}
+		return a.InboundSession.Get()
+	}
+	if s := a.InboundSession.Get(); s != nil {
+		return s
+	}
+	return a.OutboundSession.Get()
+}
+
+// FocusSession switches the UI to show the active session for dir ("in" or "out").
+func (a *App) FocusSession(dir string) {
+	a.ActiveDirection.Set(dir)
+	a.userBrowsingHome = false
+	var target *Session
+	if dir == session.DirectionOutbound {
+		target = a.OutboundSession.Peek()
+	} else {
+		target = a.InboundSession.Peek()
+	}
+	if target == nil {
+		a.Page.Set("home")
+		return
+	}
+	a.syncControlsFromSession(target)
+	a.updateLiveTelemetry(target)
+	switch target.State {
+	case session.StatePending:
+		a.Page.Set("pending")
+	case session.StateConnecting:
+		a.Page.Set("connecting")
+	case session.StateInterrupted:
+		a.Page.Set("interrupted")
+	default:
+		a.Page.Set("connected")
 	}
 }
 
 func (a *App) toast(message string) {
+	if message == "" {
+		return
+	}
 	ui.Current().Toast(message)
 }
 
-func (a *App) later(delay time.Duration, fn func()) {
-	time.AfterFunc(delay, func() {
-		a.Window.Update(fn)
+func (a *App) toastAsync(message string) {
+	if message == "" || a.Window == nil {
+		return
+	}
+	a.Window.Update(func() {
+		a.toast(message)
 	})
 }
 
@@ -110,33 +585,95 @@ func (a *App) RefreshDevices() {
 		return
 	}
 	a.Refreshing.Set(true)
-	a.later(700*time.Millisecond, func() {
-		a.Refreshing.Set(false)
-		a.toast("设备列表已刷新 · 演示数据")
-	})
+	go func() {
+		_ = a.Manager.RefreshDevices()
+		time.Sleep(1200 * time.Millisecond)
+		if a.Window != nil {
+			a.Window.Update(func() {
+				a.Refreshing.Set(false)
+				a.toast("已刷新局域网设备列表")
+			})
+		}
+	}()
+}
+
+func (a *App) RefreshDiagnostics() {
+	if a.DriverCheck.Peek() == "checking" {
+		return
+	}
+	a.DriverCheck.Set("checking")
+	go func() {
+		diag := a.Manager.RefreshDiagnostics()
+		if a.Window != nil {
+			a.Window.Update(func() {
+				a.DriverCheck.Set("ready")
+				if diag.MicReady() && diag.VirtualReady() && diag.PermissionState != audio.PermissionDenied {
+					a.toast("检测完成：麦克风、权限和虚拟声卡均可用")
+				} else if !diag.VirtualReady() {
+					a.toast("检测完成：" + diag.VirtualDriverDetail)
+				} else if diag.PermissionState == audio.PermissionDenied {
+					a.toast("检测完成：" + diag.PermissionDetail)
+				} else {
+					a.toast("检测完成，请查看各项状态")
+				}
+			})
+		}
+	}()
+}
+
+func (a *App) OpenVirtualInstallPage() {
+	url := a.Diagnostics.Peek().VirtualInstallURL
+	if url == "" {
+		url = audio.VirtualDriverInstallURL()
+	}
+	if err := mygo.Shell.OpenExternal(url); err != nil {
+		a.toast("无法打开浏览器：" + err.Error())
+	}
+}
+
+func (a *App) RequestOrOpenMicPermission() {
+	diag := a.Diagnostics.Peek()
+	if diag.PermissionState == audio.PermissionDenied {
+		if err := audio.OpenMicrophoneSettings(); err != nil {
+			a.toast("无法打开系统权限设置：" + err.Error())
+		}
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		_, detail, _ := audio.RequestMicrophonePermission(ctx)
+		a.Manager.RefreshDiagnostics()
+		a.toastAsync(detail)
+	}()
 }
 
 func (a *App) OpenDevice(device Device) {
 	target := device
 	a.Target.Set(&target)
-	a.Direction.Set("in")
-	a.ReceiveMode.Set("virtual")
-	a.Session.Set(nil)
-	a.Result.Set("")
+	if a.InboundSession.Peek() != nil && a.OutboundSession.Peek() == nil {
+		a.Direction.Set(session.DirectionOutbound)
+	} else {
+		a.Direction.Set(session.DirectionInbound)
+	}
+	if a.Diagnostics.Peek().VirtualReady() {
+		a.ReceiveMode.Set("virtual")
+	} else {
+		a.ReceiveMode.Set("speakers")
+	}
 	a.ManualOpen.Set(false)
+	a.userBrowsingHome = true
 	a.Page.Set("configure")
 }
 
 func (a *App) Home() {
+	a.userBrowsingHome = true
+	a.Manager.ClearResult()
+	a.LastResult.Set(nil)
+	a.Target.Set(nil)
+	a.ManualOpen.Set(false)
 	a.Page.Set("home")
 	a.PreviousPage.Set("home")
-	a.Target.Set(nil)
-	a.Session.Set(nil)
-	a.Result.Set("")
-	a.Authorization.Set(false)
-	a.ManualOpen.Set(false)
-	a.Muted.Set(false)
-	a.Gain.Set(0)
 }
 
 func (a *App) SendRequest() {
@@ -144,69 +681,61 @@ func (a *App) SendRequest() {
 	if peer == nil {
 		return
 	}
-	session := &Session{
-		Peer:        *peer,
-		Direction:   a.Direction.Peek(),
-		ReceiveMode: a.ReceiveMode.Peek(),
-		ID:          "ML-4821",
-		Duration:    "00:01",
-		RTT:         "18 ms",
-		PacketLoss:  "0.0%",
-		Format:      "48 kHz",
-		Rate:        "96.0 kB/s",
-		Total:       "96.0 kB",
-	}
-	if session.Direction == "in" {
-		session.Source = peer.Name + " 的麦克风"
-		session.SourceDetail = "MacBook 麦克风"
-	} else {
-		session.Source = a.DisplayName.Peek() + " 的麦克风"
-		session.SourceDetail = a.InputDevice.Peek()
-	}
-	if session.ReceiveMode == "speakers" {
-		if session.Direction == "in" {
-			session.Output = a.DisplayName.Peek() + " 扬声器"
-		} else {
-			session.Output = peer.Name + " 扬声器"
+	dir := a.Direction.Peek()
+	mode := a.ReceiveMode.Peek()
+	peerCopy := peer.toPeer()
+
+	go func() {
+		if err := a.Manager.StartSession(peerCopy, dir, mode); err != nil {
+			a.toastAsync(err.Error())
 		}
-		session.OutputDetail = "本机扬声器试听 · 48 kHz"
-	} else if session.Direction == "in" {
-		session.Output = virtualDriverName()
-		session.OutputDetail = virtualInputName() + " · 48 kHz"
-	} else {
-		session.Output = "BlackHole 2ch"
-		session.OutputDetail = "BlackHole 2ch · 48 kHz"
-	}
-	a.Session.Set(session)
-	a.Result.Set("")
-	a.Page.Set("pending")
+	}()
 }
 
-func (a *App) AcceptRequest() {
-	session := a.Session.Peek()
-	if session == nil {
+func (a *App) CancelPending() {
+	dir := a.ActiveDirection.Peek()
+	go func() {
+		a.Manager.CancelPending(dir)
+		a.toastAsync("请求已取消，未启动音频")
+	}()
+	a.Home()
+}
+
+func (a *App) StopActiveSession() {
+	dir := a.ActiveDirection.Peek()
+	go func() {
+		a.Manager.StopSession(dir)
+		if dir == session.DirectionOutbound {
+			a.toastAsync("共享已停止，麦克风已关闭")
+		} else {
+			a.toastAsync("接收已停止，音频输出已关闭")
+		}
+	}()
+}
+
+func (a *App) ResumeActiveSession() {
+	dir := a.ActiveDirection.Peek()
+	a.Manager.ResumeNow(dir)
+	a.toast("正在尝试重新连接…")
+}
+
+func (a *App) RespondAuth(accept bool) {
+	auth := a.PendingAuth.Peek()
+	if auth == nil {
 		return
 	}
 	a.Authorization.Set(false)
-	a.Page.Set("connecting")
-	requestID := session.ID
-	a.later(1100*time.Millisecond, func() {
-		if a.Page.Peek() == "connecting" && a.Session.Peek() != nil && a.Session.Peek().ID == requestID {
-			a.Page.Set("connected")
-			a.toast("音频已连接 · 界面演示")
-		}
-	})
-}
-
-func (a *App) FinishWithResult(result string) {
-	a.Authorization.Set(false)
-	a.Result.Set(result)
-	a.Page.Set("result")
+	a.Manager.RespondToAuthorization(auth.RequestID, accept)
 }
 
 func (a *App) Retry() {
-	if session := a.Session.Peek(); session != nil {
-		a.OpenDevice(session.Peer)
+	if res := a.LastResult.Peek(); res != nil {
+		dev := deviceFromPeer(res.Peer)
+		a.Manager.ClearResult()
+		a.LastResult.Set(nil)
+		a.OpenDevice(dev)
+		a.Direction.Set(res.Direction)
+		a.ReceiveMode.Set(res.ReceiveMode)
 		return
 	}
 	a.Home()
@@ -217,6 +746,7 @@ func (a *App) OpenSettings() {
 		a.PreviousPage.Set(a.Page.Peek())
 	}
 	a.Page.Set("settings")
+	go a.Manager.RefreshDiagnostics()
 }
 
 func (a *App) CloseSettings() {
@@ -227,30 +757,14 @@ func (a *App) CloseSettings() {
 	a.Page.Set(page)
 }
 
-func (a *App) Reset() {
-	a.Devices.Set(initialDevices())
-	a.Refreshing.Set(false)
-	a.DisplayName.Set("Windows-PC")
-	a.InputDevice.Set("内置麦克风")
-	a.AutoReconnect.Set(true)
-	a.DiscoveryEnabled.Set(true)
-	a.DriverCheck.Set("idle")
-	a.Direction.Set("in")
-	a.ReceiveMode.Set("virtual")
-	a.Home()
-	a.toast("已恢复初始界面状态")
-}
-
 func virtualDriverName() string {
-	if runtime.GOOS == "darwin" {
-		return "BlackHole 2ch"
-	}
-	return "VB-CABLE"
+	return audio.DefaultVirtualDriverName()
 }
 
 func virtualInputName() string {
-	if runtime.GOOS == "darwin" {
-		return "BlackHole 2ch"
-	}
-	return "CABLE Output"
+	return audio.DefaultVirtualInputName()
+}
+
+func formatPorts(audioPort, controlPort int) string {
+	return fmt.Sprintf("UDP %d / TCP %d", audioPort, controlPort)
 }

@@ -1,11 +1,15 @@
 package app
 
 import (
-	"net/netip"
+	"context"
+	"fmt"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/h4rv9y/mic-link/internal/session"
 )
 
 func (a *App) manualIPDialog() {
@@ -14,24 +18,42 @@ func (a *App) manualIPDialog() {
 		panel.Label("手动添加设备").Style(s.Width(s.Fill), s.Padding(23, 25, 25), s.Gap(12), s.Radius(15, 15, 0, 0), s.Background(paper), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Hex("#9DB3BD")))
 		address := ui.NewSignal("")
 		errorText := ui.NewSignal("")
+		probing := ui.NewSignal(false)
+
 		connect := func() {
-			ip := strings.TrimSpace(address.Peek())
-			parsed, err := netip.ParseAddr(ip)
-			if err != nil || !parsed.Is4() {
-				errorText.Set("请输入有效的 IPv4 地址，例如 192.168.1.20。")
+			if probing.Peek() {
 				return
 			}
-			for _, device := range a.Devices.Peek() {
-				if device.IP == ip && device.Online {
-					a.OpenDevice(device)
-					a.toast("已通过 IP 找到 " + device.Name)
+			raw := strings.TrimSpace(address.Peek())
+			if raw == "" {
+				errorText.Set("请输入同一局域网内设备的 IPv4 地址，例如 192.168.1.20。")
+				return
+			}
+			errorText.Set("")
+			probing.Set(true)
+
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+				defer cancel()
+				peer, err := a.Manager.ProbeManualIP(ctx, raw)
+				if a.Window == nil {
 					return
 				}
-			}
-			errorText.Set("未发现 " + ip + "。请检查地址，或输入 MacBook Pro 的 192.168.1.20。")
+				a.Window.Update(func() {
+					probing.Set(false)
+					if err != nil {
+						errorText.Set(err.Error())
+						return
+					}
+					dev := deviceFromPeer(peer)
+					a.OpenDevice(dev)
+					a.toast("已通过 IP 连接到 " + dev.Name)
+				})
+			}()
 		}
+
 		ui.Text("手动添加设备").Style(s.FontSize(20), bold)
-		ui.Text("输入同一局域网内设备的 IPv4 地址。本演示可连接 MacBook Pro（192.168.1.20）。").Style(lead, s.FontSize(12), s.Padding(0, 0, 6))
+		ui.Text("输入同一局域网内运行 MicLink 的设备 IPv4 地址（如需自定义端口可填写 IP:端口）。").Style(lead, s.FontSize(12), s.Padding(0, 0, 6))
 		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 			ui.Text("设备 IP").Style(fieldLabel)
 			ui.TextInput(address).Placeholder("例如 192.168.1.20").Keyboard(ui.KeyboardURL).OnSubmit(connect).Label("设备 IP").Style(s.Width(s.Fill))
@@ -42,46 +64,64 @@ func (a *App) manualIPDialog() {
 			})
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(9), s.Padding(8, 0, 0)).Children(func() {
-			ui.Button("取消").Style(buttonBase).OnClick(func() { a.ManualOpen.Set(false) })
-			ui.Button("查找并连接").Style(primaryButton).OnClick(connect)
+			ui.Button("取消").Disabled(probing).Style(buttonBase).OnClick(func() { a.ManualOpen.Set(false) })
+			ui.Button(func() string {
+				if probing.Get() {
+					return "正在查找…"
+				}
+				return "查找并连接"
+			}).Disabled(probing).Style(primaryButton).OnClick(connect)
 		})
 	})
 }
 
 func (a *App) authorizationDialog() {
 	ui.Dialog(a.Authorization, func(panel ui.Element) {
-		session := a.Session.Peek()
-		if session == nil {
-			return
-		}
 		panel.Label("麦克风授权请求").Style(s.Width(450), s.Padding(26), s.Gap(16), s.Radius(12), s.Background(paper), s.BorderWidth(1), s.BorderColor(s.Hex("#9DB3BD")))
-		ui.Box().Style(s.Width(42), s.Height(42), s.Radius(999), s.Align(s.Center), s.Justify(s.Center), s.TextColor(action), s.BorderWidth(1), s.BorderColor(s.Hex("#B6C8D0"))).Children(func() {
-			icon(shieldIcon, 22)
-		})
-		incomingUse := session.Direction == "in"
-		if incomingUse {
-			ui.Text("允许 "+a.DisplayName.Peek()+"\n使用本机麦克风？").Style(s.FontSize(23), bold, s.LineHeight(1.35))
-			ui.Text("对方将通过局域网接收这台电脑的声音。本次请求编号为 "+session.ID+"。").Style(lead, s.FontSize(12))
-		} else {
-			ui.Text("接受 "+a.DisplayName.Peek()+"\n共享的麦克风？").Style(s.FontSize(23), bold, s.LineHeight(1.35))
-			ui.Text("对方将把本机麦克风实时发送到这台电脑。本次请求编号为 "+session.ID+"。").Style(lead, s.FontSize(12))
-		}
-		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(14, 0), s.BorderWidth(1, 0, 1, 0), s.BorderColor(line)).Children(func() {
-			ui.Text(session.Source).Style(s.FontSize(12), bold)
-			ui.Row().Style(s.Gap(7)).Children(func() {
-				icon(arrowRightIcon, 15)
-				ui.Text(session.Output).Style(s.FontSize(12), bold)
-			})
-			ui.Text("接收用途：" + session.Output + " · " + session.OutputDetail).Style(small)
-		})
-		ui.Text("仅在本次连接期间共享，任一端都可以随时停止。").Style(lead, s.FontSize(12))
-		ui.Row().Style(s.Width(s.Fill), s.Gap(9), s.Padding(6, 0, 0)).Children(func() {
-			ui.Button("拒绝").Style(buttonBase, s.Grow(1)).OnClick(func() { a.FinishWithResult("rejected") })
-			label := "接受并开始接收"
-			if incomingUse {
-				label = "允许本次使用"
+		ui.Dynamic(func() {
+			auth := a.PendingAuth.Get()
+			if auth == nil {
+				return
 			}
-			ui.Button(label).Style(primaryButton, s.Grow(1)).OnClick(a.AcceptRequest)
+			ui.Box().Style(s.Width(42), s.Height(42), s.Radius(999), s.Align(s.Center), s.Justify(s.Center), s.TextColor(action), s.BorderWidth(1), s.BorderColor(s.Hex("#B6C8D0"))).Children(func() {
+				icon(shieldIcon, 22)
+			})
+
+			// auth.Direction is THIS machine's role:
+			// "out" = remote peer wants to use THIS machine's microphone
+			// "in"  = remote peer wants to share its microphone to THIS machine
+			remoteUsesOurMic := auth.Direction == session.DirectionOutbound
+			if remoteUsesOurMic {
+				ui.Text("允许 "+auth.Peer.Name+"\n使用本机麦克风？").Style(s.FontSize(23), bold, s.LineHeight(1.35))
+				ui.Text(func() string {
+					return fmt.Sprintf("对方（%s）将通过局域网接收这台电脑的声音。请求编号 %s · 剩余 %s。", auth.Peer.IP, auth.RequestID, a.LiveAuthCountdown.Get())
+				}).Style(lead, s.FontSize(12))
+			} else {
+				ui.Text("接受 "+auth.Peer.Name+"\n共享的麦克风？").Style(s.FontSize(23), bold, s.LineHeight(1.35))
+				ui.Text(func() string {
+					return fmt.Sprintf("对方（%s）将把麦克风实时发送到这台电脑。请求编号 %s · 剩余 %s。", auth.Peer.IP, auth.RequestID, a.LiveAuthCountdown.Get())
+				}).Style(lead, s.FontSize(12))
+			}
+
+			ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(14, 0), s.BorderWidth(1, 0, 1, 0), s.BorderColor(line)).Children(func() {
+				ui.Text(auth.Source).Style(s.FontSize(12), bold)
+				ui.Row().Style(s.Gap(7)).Children(func() {
+					icon(arrowRightIcon, 15)
+					ui.Text(auth.Output).Style(s.FontSize(12), bold)
+				})
+				ui.Text("接收用途：" + auth.Output + " · " + auth.OutputDetail).Style(small)
+			})
+
+			ui.Text("仅在本次连接期间共享，任一端都可以随时停止。").Style(lead, s.FontSize(12))
+
+			ui.Row().Style(s.Width(s.Fill), s.Gap(9), s.Padding(6, 0, 0)).Children(func() {
+				ui.Button("拒绝").Style(buttonBase, s.Grow(1)).OnClick(func() { a.RespondAuth(false) })
+				label := "接受并开始接收"
+				if remoteUsesOurMic {
+					label = "允许本次使用"
+				}
+				ui.Button(label).Style(primaryButton, s.Grow(1)).OnClick(func() { a.RespondAuth(true) })
+			})
 		})
 	})
 }
