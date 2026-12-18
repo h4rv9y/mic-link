@@ -1,0 +1,1027 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MicLink · 双设备完整交互原型</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: #173f5f;
+      background: #dce6ea;
+      font-synthesis: none;
+      --navy: #173f5f;
+      --paper: #f8fbfc;
+      --muted: #526f7e;
+      --line: #bfd0d7;
+      --soft: #eaf1f4;
+      --action: #b94734;
+      --action-hover: #9f3929;
+      --green: #2e6e56;
+      --green-soft: #e4efe9;
+      --amber: #80540f;
+      --amber-soft: #fbf0d9;
+      --danger: #a33d32;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; min-height: 100vh; }
+    button, input, select { font: inherit; }
+    button, select, input[type="range"] { cursor: pointer; }
+    button { color: inherit; }
+    button:disabled { cursor: not-allowed; }
+    button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+      outline: 3px solid #df604b;
+      outline-offset: 3px;
+    }
+    ::selection { color: #f8fbfc; background: #173f5f; }
+    input, select { caret-color: #b94734; }
+    * { scrollbar-color: #91a8b3 #eaf1f4; scrollbar-width: thin; }
+    svg { flex: none; }
+    .preview { min-height: 100vh; }
+    .preview-header {
+      min-height: 74px;
+      padding: 13px 30px;
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      color: #f5fafb;
+      background: var(--navy);
+      border-bottom: 4px solid #df604b;
+    }
+    .preview-brand { display: flex; align-items: center; gap: 11px; min-width: max-content; }
+    .preview-brand strong { display: block; font-size: 21px; letter-spacing: -.035em; }
+    .preview-brand small { display: block; margin-top: 2px; color: #c3d4dc; font-size: 11px; }
+    .brand-mark {
+      width: 39px;
+      height: 39px;
+      display: grid;
+      place-items: center;
+      border: 1px solid #8fa9b7;
+      border-radius: 50%;
+    }
+    .flow-steps { display: flex; align-items: center; gap: 8px; margin: auto; padding: 0; list-style: none; }
+    .flow-steps li { display: flex; align-items: center; gap: 7px; color: #a9c0cb; font-size: 12px; white-space: nowrap; }
+    .flow-steps li:not(:last-child)::after { content: ""; width: 25px; height: 1px; margin-left: 5px; background: #56788c; }
+    .flow-steps b { width: 23px; height: 23px; display: grid; place-items: center; border: 1px solid #67879a; border-radius: 50%; font-size: 11px; font-variant-numeric: tabular-nums; }
+    .flow-steps li.active { color: white; }
+    .flow-steps li.active b { color: var(--navy); background: #f5fafb; border-color: #f5fafb; }
+    .flow-steps li.done b { color: #eef6f1; background: #3f735f; border-color: #6c9885; }
+    .preview-actions { position: relative; display: flex; align-items: center; gap: 8px; }
+    .preview-button {
+      min-height: 38px;
+      padding: 0 13px;
+      border: 1px solid #6e8b9c;
+      border-radius: 7px;
+      color: #edf5f7;
+      background: transparent;
+      font-size: 12px;
+    }
+    .preview-button:hover { background: #28516f; }
+    .scenario-menu {
+      position: absolute;
+      z-index: 60;
+      top: calc(100% + 9px);
+      right: 0;
+      width: 235px;
+      padding: 8px;
+      color: var(--navy);
+      background: var(--paper);
+      border: 1px solid #9eb4be;
+      border-radius: 10px;
+      box-shadow: 0 15px 38px #102f4840;
+    }
+    .scenario-menu p { margin: 5px 8px 8px; color: var(--muted); font-size: 11px; line-height: 1.6; }
+    .scenario-menu button { width: 100%; padding: 11px 10px; border: 0; border-radius: 6px; background: transparent; text-align: left; font-size: 12px; }
+    .scenario-menu button:hover:not(:disabled) { background: var(--soft); }
+    .scenario-menu button:disabled { color: #8799a1; }
+    .workspace {
+      max-width: 1540px;
+      margin: auto;
+      padding: 26px 30px 32px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 138px minmax(0, 1fr);
+      gap: 20px;
+      align-items: center;
+    }
+    .device {
+      position: relative;
+      height: clamp(640px, calc(100vh - 138px), 730px);
+      min-width: 0;
+      overflow: hidden;
+      background: var(--paper);
+      border: 1px solid #9fb4bd;
+      border-radius: 14px;
+      box-shadow: 0 18px 46px #24495c24;
+      isolation: isolate;
+    }
+    .app-header {
+      height: 62px;
+      padding: 0 22px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: #edf3f5;
+      border-bottom: 1px solid #cad8dd;
+    }
+    .app-brand { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 750; letter-spacing: -.02em; }
+    .app-brand svg { color: var(--action); }
+    .local-label { margin-left: auto; color: #526f7e; font-size: 11px; white-space: nowrap; }
+    .icon-button {
+      width: 36px;
+      height: 36px;
+      padding: 0;
+      display: grid;
+      place-items: center;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: #496a7b;
+    }
+    .icon-button:hover { color: var(--navy); background: #dce8ed; }
+    .app-body { height: calc(100% - 62px); overflow-y: auto; }
+    .view { min-height: 100%; padding: 25px 25px 23px; display: flex; flex-direction: column; }
+    .view h1 { margin: 0 0 9px; font-size: clamp(23px, 2vw, 29px); line-height: 1.25; letter-spacing: -.035em; text-wrap: balance; }
+    .view h2 { margin: 0; font-size: 17px; letter-spacing: -.02em; }
+    .lead { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.75; }
+    .back-row { margin: -8px 0 17px -10px; display: flex; align-items: center; }
+    .back-button { min-height: 36px; padding: 0 9px; display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--muted); font-size: 12px; }
+    .back-button:hover { color: var(--navy); }
+    .network-line { display: flex; align-items: center; gap: 7px; margin-top: 18px; color: #4e6d7c; font-size: 11px; }
+    .network-line .icon-button { margin-left: auto; }
+    .dot { width: 7px; height: 7px; display: inline-block; flex: none; border-radius: 50%; background: #3c8064; }
+    .dot.off { background: #9cabb2; }
+    .dot.amber { background: #ae781e; }
+    .device-list { margin-top: 12px; border-top: 1px solid var(--line); }
+    .device-row {
+      width: 100%;
+      min-height: 76px;
+      padding: 14px 4px;
+      display: flex;
+      align-items: center;
+      gap: 13px;
+      border: 0;
+      border-bottom: 1px solid #d5e0e5;
+      background: transparent;
+      text-align: left;
+    }
+    .device-row:hover:not(:disabled) { background: #edf4f6; }
+    .device-row:disabled { opacity: .55; }
+    .device-icon { width: 43px; height: 43px; display: grid; place-items: center; flex: none; border: 1px solid #b8cad2; border-radius: 10px; color: var(--navy); background: #f3f8f9; }
+    .device-copy { min-width: 0; flex: 1; }
+    .device-name { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
+    .device-meta { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+    .row-end { margin-left: auto; display: flex; align-items: center; gap: 7px; color: #6b8390; font-size: 11px; }
+    .manual-button {
+      min-height: 44px;
+      margin-top: 15px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      border: 1px dashed #9db3bd;
+      border-radius: 8px;
+      color: #385f74;
+      background: transparent;
+      font-size: 12px;
+    }
+    .manual-button:hover { background: #edf4f6; border-style: solid; }
+    .privacy-note { display: flex; align-items: center; justify-content: center; gap: 6px; margin: auto 0 0; padding-top: 23px; color: #5c7784; font-size: 11px; line-height: 1.6; }
+    .section-label { display: block; margin: 24px 0 10px; color: #486a7b; font-size: 12px; font-weight: 700; }
+    .direction-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .direction-option {
+      min-height: 74px;
+      padding: 12px;
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      border: 1px solid #b8cad2;
+      border-radius: 9px;
+      color: #496a7b;
+      background: #f8fbfc;
+      text-align: left;
+    }
+    .direction-option strong { display: block; color: inherit; font-size: 12px; line-height: 1.5; }
+    .direction-option small { display: block; margin-top: 4px; color: #607b88; font-size: 10px; line-height: 1.5; }
+    .direction-option.selected { color: var(--navy); background: #e4eef2; border: 2px solid var(--navy); padding: 11px; }
+    .route-sheet { margin-top: 20px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    .route-row { display: flex; align-items: center; gap: 12px; padding: 16px 0; }
+    .route-row + .route-row { border-top: 1px solid #d8e3e7; }
+    .route-row .device-icon { width: 39px; height: 39px; color: var(--action); }
+    .route-copy { min-width: 0; flex: 1; }
+    .route-copy strong { display: block; font-size: 13px; overflow-wrap: anywhere; }
+    .route-copy small { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+    .route-tag { color: #536f7d; font-size: 10px; white-space: nowrap; }
+    .field { margin-top: 19px; }
+    .field label, .field-label { display: block; margin-bottom: 8px; color: #486a7b; font-size: 11px; font-weight: 650; }
+    select, .text-input {
+      width: 100%;
+      height: 43px;
+      padding: 0 35px 0 12px;
+      border: 1px solid #aebfca;
+      border-radius: 7px;
+      color: var(--navy);
+      background: #fff;
+      font-size: 12px;
+    }
+    .text-input { padding-right: 12px; cursor: text; }
+    .mode-options { display: grid; gap: 8px; }
+    .mode-option { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 13px; border: 1px solid #bacbd3; border-radius: 8px; cursor: pointer; }
+    .mode-option:has(input:checked) { border: 2px solid var(--navy); padding: 12px; background: #edf4f6; }
+    .mode-option input { margin: 3px 0 0; accent-color: var(--navy); }
+    .mode-option strong { display: block; font-size: 12px; }
+    .mode-option small { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; line-height: 1.5; }
+    .readiness { display: flex; gap: 7px; align-items: flex-start; margin-top: 15px; color: var(--green); font-size: 11px; line-height: 1.6; }
+    .view-actions { margin-top: auto; padding-top: 22px; display: flex; align-items: center; gap: 9px; }
+    .button {
+      min-height: 44px;
+      padding: 0 17px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      border: 1px solid #9fb5bf;
+      border-radius: 7px;
+      color: var(--navy);
+      background: transparent;
+      font-size: 12px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .button:hover { background: #e8f0f3; }
+    .button.primary { color: white; background: var(--action); border-color: var(--action); }
+    .button.primary:hover { background: var(--action-hover); }
+    .button.quiet { border-color: transparent; color: #506f7e; }
+    .button.danger { color: var(--danger); border-color: #c99f99; }
+    .button.danger:hover { background: #f9eae7; }
+    .button.success { color: white; background: var(--green); border-color: var(--green); }
+    .button:disabled { color: #82969f; background: #e6edef; border-color: #c5d2d8; }
+    .button.full { width: 100%; }
+    .view-actions .push { margin-left: auto; }
+    .request-meta { display: flex; justify-content: space-between; gap: 12px; margin-top: 20px; padding: 12px 0; border-bottom: 1px dashed #a9bdc5; color: #536f7d; font-size: 11px; font-variant-numeric: tabular-nums; }
+    .request-meta strong { color: var(--navy); font-family: Consolas, "Courier New", monospace; font-size: 13px; }
+    .waiting-note { margin: 22px 0 0; color: var(--muted); font-size: 12px; line-height: 1.8; }
+    .status-line { display: flex; align-items: center; gap: 7px; margin: 16px 0 0; color: var(--green); font-size: 12px; font-weight: 700; }
+    .status-line.amber { color: var(--amber); }
+    .status-line.error { color: var(--danger); }
+    .connecting-symbol { width: 80px; height: 80px; margin: 20px auto 25px; display: grid; place-items: center; align-self: center; border: 1px solid #aac0ca; border-radius: 50%; color: var(--action); background: #edf3f5; }
+    .connecting-symbol svg { animation: breathe 1.2s ease-in-out infinite; }
+    .connecting-copy { text-align: center; }
+    .waveform { height: 44px; display: flex; align-items: center; gap: 3px; overflow: hidden; }
+    .waveform i { width: 4px; min-height: 4px; display: block; flex: 1; max-width: 5px; border-radius: 3px; background: #397a61; transform-origin: center; animation: wave 1.35s ease-in-out infinite alternate; }
+    .waveform i:nth-child(3n) { animation-delay: -.55s; }
+    .waveform i:nth-child(4n) { animation-delay: -.9s; }
+    .waveform i:nth-child(5n) { animation-delay: -.2s; }
+    .waveform.muted i { animation: none; transform: scaleY(.15); background: #9bafb8; }
+    .level-block { margin-top: 20px; padding: 15px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    .level-label { display: flex; justify-content: space-between; margin-bottom: 9px; color: var(--muted); font-size: 10px; }
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 18px; }
+    .stat { min-width: 0; }
+    .stat strong { display: block; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .stat span { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; }
+    .stat span i { font-style: normal; }
+    .volume-row { display: grid; grid-template-columns: auto 1fr 48px; align-items: center; gap: 10px; margin-top: 18px; }
+    .volume-row button { width: 34px; height: 34px; }
+    .volume-row input { width: 100%; accent-color: var(--action); }
+    .volume-row span { color: var(--muted); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+    .connected-view .field { margin-top: 14px; }
+    .connected-view .route-row { padding: 13px 0; }
+    .connected-view .level-block { margin-top: 15px; padding: 11px 0; }
+    .connected-view .stats { margin-top: 13px; }
+    .connected-view .volume-row { margin-top: 11px; }
+    .connected-view .view-actions { padding-top: 15px; }
+    .result-icon { width: 64px; height: 64px; margin: 28px auto 22px; display: grid; place-items: center; align-self: center; border: 1px solid #c4a39e; border-radius: 50%; color: var(--danger); background: #f9eae7; }
+    .result-copy { text-align: center; }
+    .result-copy .lead { max-width: 37ch; margin: auto; }
+    .settings-group { margin-top: 23px; }
+    .settings-group h2 { margin: 0 0 8px; color: #496a7b; font-size: 12px; }
+    .setting-row { min-height: 56px; display: flex; align-items: center; gap: 14px; border-bottom: 1px solid #d8e3e7; font-size: 12px; }
+    .setting-row > label, .setting-row > span:first-child { flex: 1; }
+    .setting-row select { width: 190px; height: 36px; }
+    .setting-row .text-input { width: 190px; height: 36px; text-align: right; }
+    .setting-value { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+    .switch { position: relative; width: 39px; height: 23px; padding: 2px; border: 0; border-radius: 20px; background: #a9b9c0; }
+    .switch::after { content: ""; display: block; width: 19px; height: 19px; border-radius: 50%; background: white; box-shadow: 0 1px 4px #0003; transition: transform .18s ease-out; }
+    .switch.on { background: var(--green); }
+    .switch.on::after { transform: translateX(16px); }
+    .check-row { display: flex; align-items: center; gap: 8px; min-height: 39px; color: #395f50; font-size: 11px; }
+    .settings-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+    .settings-links .button { min-height: 38px; font-size: 11px; }
+    .modal-layer {
+      position: absolute;
+      z-index: 30;
+      inset: 62px 0 0;
+      padding: 25px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow-y: auto;
+      background: #173f5f80;
+      animation: fade-in .18s ease-out;
+    }
+    .dialog {
+      width: 100%;
+      max-width: 450px;
+      padding: 26px;
+      background: var(--paper);
+      border: 1px solid #9db3bd;
+      border-radius: 12px;
+      box-shadow: 0 20px 50px #102f4860;
+      animation: dialog-in .25s cubic-bezier(.2,.8,.2,1);
+    }
+    .dialog-mark { width: 42px; height: 42px; display: grid; place-items: center; border: 1px solid #b6c8d0; border-radius: 50%; color: var(--action); }
+    .dialog h2 { margin: 16px 0 10px; font-size: 23px; line-height: 1.4; letter-spacing: -.03em; text-wrap: balance; }
+    .dialog p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.75; }
+    .dialog-direction { margin: 19px 0; padding: 14px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 12px; font-weight: 700; line-height: 1.8; }
+    .dialog-direction span { display: block; color: var(--muted); font-size: 11px; font-weight: 400; }
+    .dialog-actions { display: grid; grid-template-columns: 1fr 1.45fr; gap: 9px; margin-top: 22px; }
+    .sheet-layer { position: absolute; z-index: 25; inset: 62px 0 0; display: flex; align-items: flex-end; background: #173f5f66; animation: fade-in .18s ease-out; }
+    .sheet { width: 100%; padding: 23px 25px 25px; background: var(--paper); border-top: 1px solid #9db3bd; border-radius: 15px 15px 0 0; animation: sheet-in .22s ease-out; }
+    .sheet h2 { margin: 0 0 8px; font-size: 20px; }
+    .sheet p { margin: 0 0 18px; color: var(--muted); font-size: 12px; line-height: 1.7; }
+    .form-error { min-height: 21px; padding-top: 6px; color: var(--danger); font-size: 11px; line-height: 1.5; }
+    .sheet-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 8px; }
+    .connector { position: relative; min-width: 0; padding: 10px 0; text-align: center; color: var(--navy); isolation: isolate; }
+    .connector::before { content: ""; position: absolute; z-index: -1; top: -180px; bottom: -180px; left: 50%; border-left: 2px dashed #8ca6b1; }
+    .connector.connected::before { border-left-style: solid; border-left-color: #56836e; }
+    .connector.interrupted::before { border-left-color: #ad7a22; }
+    .envelope { padding: 17px 9px; background: #edf3f5; border: 1px solid #9db2bb; box-shadow: 0 9px 25px #294b5b18; }
+    .envelope::before { content: ""; display: block; height: 7px; margin: -17px -9px 15px; background: repeating-linear-gradient(135deg, #df604b 0 11px, #edf3f5 11px 20px, #173f5f 20px 31px, #edf3f5 31px 40px); }
+    .envelope strong { display: block; font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
+    .envelope small { display: block; margin-top: 7px; color: #506f7e; font-family: Consolas, "Courier New", monospace; font-size: 9px; line-height: 1.5; }
+    .stamp { width: 94px; height: 94px; margin: 22px auto 0; display: grid; place-items: center; padding: 10px; border: 3px double #c45743; border-radius: 50%; color: #ae4533; background: #edf3f5; font-size: 13px; font-weight: 800; line-height: 1.35; transform: rotate(-8deg); }
+    .stamp.approved { color: var(--green); border-color: var(--green); animation: stamp-in .38s cubic-bezier(.2,.9,.25,1.2); }
+    .stamp.warning { color: var(--amber); border-color: var(--amber); }
+    .connector-note { margin: 16px auto 0; max-width: 130px; color: #536f7d; font-size: 10px; line-height: 1.6; }
+    .packet { width: 7px; height: 7px; position: absolute; left: calc(50% - 3px); top: 12px; border-radius: 50%; background: #3c8064; animation: packet 2.1s linear infinite; }
+    .toast { position: absolute; z-index: 70; left: 50%; bottom: 18px; transform: translate(-50%, 10px); max-width: calc(100% - 32px); padding: 10px 14px; border-radius: 7px; color: #f8fbfc; background: #173f5ff2; box-shadow: 0 8px 20px #173f5f30; font-size: 11px; line-height: 1.5; text-align: center; opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+    @keyframes fade-in { from { opacity: 0; } }
+    @keyframes dialog-in { from { opacity: 0; transform: translateY(12px) scale(.98); } }
+    @keyframes sheet-in { from { transform: translateY(25px); opacity: .5; } }
+    @keyframes breathe { 50% { transform: scale(.84); opacity: .55; } }
+    @keyframes wave { from { transform: scaleY(.45); } to { transform: scaleY(1); } }
+    @keyframes stamp-in { from { opacity: 0; transform: scale(1.45) rotate(-14deg); } to { opacity: 1; transform: scale(1) rotate(-8deg); } }
+    @keyframes packet { from { transform: translateY(0); opacity: 0; } 15% { opacity: 1; } 85% { opacity: 1; } to { transform: translateY(210px); opacity: 0; } }
+    @media (max-width: 1180px) {
+      .flow-steps { display: none; }
+      .preview-actions { margin-left: auto; }
+      .workspace { grid-template-columns: minmax(0, 1fr) 108px minmax(0, 1fr); gap: 14px; padding-inline: 20px; }
+      .view { padding-inline: 20px; }
+      .direction-switch { grid-template-columns: 1fr; }
+      .direction-option { min-height: 61px; }
+      .setting-row select, .setting-row .text-input { width: 155px; }
+    }
+    @media (max-width: 860px) {
+      .preview-header { padding: 13px 18px; }
+      .workspace { max-width: 650px; grid-template-columns: 1fr; gap: 18px; padding: 20px 18px 30px; }
+      .workspace [data-window="windows"] { order: 1; }
+      .workspace .connector { order: 2; }
+      .workspace [data-window="mac"] { order: 3; }
+      .workspace[data-initiator="mac"] [data-window="mac"] { order: 1; }
+      .workspace[data-initiator="mac"] [data-window="windows"] { order: 3; }
+      .device { height: 610px; }
+      .icon-button { width: 44px; height: 44px; }
+      .back-button { min-height: 44px; }
+      .volume-row button { width: 44px; height: 44px; }
+      .switch { width: 44px; height: 44px; padding: 10px 2px; background: transparent; }
+      .switch::before { content: ""; display: block; width: 40px; height: 24px; border-radius: 20px; background: #a9b9c0; }
+      .switch::after { position: absolute; top: 12px; left: 4px; width: 20px; height: 20px; }
+      .switch.on { background: transparent; }
+      .switch.on::before { background: var(--green); }
+      .switch.on::after { transform: translateX(16px); }
+      .connector { padding: 45px 0; }
+      .connector::before { top: 50%; bottom: auto; left: 0; right: 0; border-left: 0; border-top: 2px dashed #8ca6b1; }
+      .connector.connected::before { border-top: 2px solid #56836e; border-left: 0; }
+      .connector.interrupted::before { border-top-color: #ad7a22; }
+      .envelope { max-width: 260px; margin: auto; }
+      .stamp { position: absolute; top: 50%; right: 12px; margin: 0; transform: translateY(-50%) rotate(-8deg); background: #dce6ea; }
+      .connector-note { display: none; }
+      .packet { left: 12px; top: calc(50% - 3px); animation: packet-mobile 2.1s linear infinite; }
+      .direction-switch { grid-template-columns: 1fr 1fr; }
+      .setting-row select, .setting-row .text-input { width: 190px; }
+      @keyframes packet-mobile { from { transform: translateX(0); opacity: 0; } 15% { opacity: 1; } 85% { opacity: 1; } to { transform: translateX(260px); opacity: 0; } }
+    }
+    @media (max-width: 520px) {
+      .preview-header { flex-wrap: wrap; gap: 12px; }
+      .preview-brand small { font-size: 10px; }
+      .preview-actions { width: 100%; margin-left: 0; }
+      .preview-button { flex: 1; min-height: 44px; }
+      .scenario-menu { left: 0; right: auto; }
+      .workspace { padding-inline: 10px; }
+      .device { height: 560px; border-radius: 11px; }
+      .app-header { padding-inline: 16px; }
+      .view { padding: 21px 18px; }
+      .direction-switch { grid-template-columns: 1fr; }
+      .modal-layer, .sheet-layer { padding: 14px; }
+      .dialog { padding: 22px 19px; }
+      .dialog h2 { font-size: 21px; }
+      .dialog-actions { grid-template-columns: 1fr; }
+      .dialog-actions .primary { order: -1; }
+      .setting-row { align-items: flex-start; flex-direction: column; gap: 8px; padding: 12px 0; }
+      .setting-row select, .setting-row .text-input { width: 100%; text-align: left; }
+      .setting-row:has(.switch) { flex-direction: row; align-items: center; }
+      .stamp { width: 78px; height: 78px; right: 0; font-size: 11px; }
+      .view-actions { flex-wrap: wrap; }
+      .view-actions .button.primary.full { flex-basis: 100%; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="preview" id="prototype"></main>
+  <div class="sr-only" id="announcer" role="status" aria-live="polite" aria-atomic="true"></div>
+  <script>
+    const iconPaths = {
+      mic: '<rect x="8" y="3" width="8" height="12" rx="4"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/>',
+      laptop: '<rect x="4" y="4" width="16" height="11" rx="2"/><path d="m2 19 2-4h16l2 4Z"/>',
+      monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+      settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06a1.7 1.7 0 0 0-1.88-.34A1.7 1.7 0 0 0 14 20.92V21h-4v-.08A1.7 1.7 0 0 0 9 19.37a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.63 15 1.7 1.7 0 0 0 3.08 14H3v-4h.08A1.7 1.7 0 0 0 4.63 9a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.63 1.7 1.7 0 0 0 10 3.08V3h4v.08A1.7 1.7 0 0 0 15 4.63a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.37 9 1.7 1.7 0 0 0 20.92 10H21v4h-.08A1.7 1.7 0 0 0 19.4 15Z"/>',
+      chevron: '<path d="m9 5 7 7-7 7"/>',
+      back: '<path d="m15 5-7 7 7 7"/>',
+      plus: '<path d="M12 5v14M5 12h14"/>',
+      shield: '<path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/>',
+      arrow: '<path d="M4 12h16M14 6l6 6-6 6"/>',
+      down: '<path d="M12 4v16M6 14l6 6 6-6"/>',
+      up: '<path d="M12 20V4M6 10l6-6 6 6"/>',
+      speaker: '<path d="M11 5 6.5 8.5H3v7h3.5L11 19Z"/><path d="M15 8.5a5 5 0 0 1 0 7M18 5.5a9 9 0 0 1 0 13"/>',
+      mute: '<path d="M11 5 6.5 8.5H3v7h3.5L11 19ZM16 9l5 6M21 9l-5 6"/>',
+      check: '<path d="m5 12 4.5 4.5L19 7"/>',
+      close: '<path d="m6 6 12 12M18 6 6 18"/>',
+      wifi: '<path d="M3 8.5a14 14 0 0 1 18 0M6.5 12a9 9 0 0 1 11 0M10 15.5a4 4 0 0 1 4 0M12 20h.01"/>',
+      refresh: '<path d="M20 6v5h-5M4 18v-5h5"/><path d="M18.5 9A7 7 0 0 0 6 6.5L4 11M5.5 15A7 7 0 0 0 18 17.5l2-4.5"/>',
+      alert: '<path d="M10.3 3.7 2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.7a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/>',
+      clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+      more: '<circle cx="5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1" fill="currentColor" stroke="none"/>',
+      external: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/>'
+    };
+    function icon(name, size = 20) {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name] || iconPaths.mic}</svg>`;
+    }
+    function esc(value) {
+      return String(value).replace(/[&<>'"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[char]);
+    }
+    const other = id => id === 'windows' ? 'mac' : 'windows';
+    const initialState = () => ({
+      devices: {
+        windows: { id: 'windows', name: 'Windows-PC', os: 'Windows', ip: '192.168.1.32', virtual: 'VB-CABLE', virtualInput: 'CABLE Output', driver: 'https://vb-audio.com/Cable/' },
+        mac: { id: 'mac', name: 'MacBook Pro', os: 'macOS', ip: '192.168.1.20', virtual: 'BlackHole 2ch', virtualInput: 'BlackHole 2ch', driver: 'https://github.com/ExistentialAudio/BlackHole' }
+      },
+      views: { windows: 'home', mac: 'home' },
+      previousViews: { windows: 'home', mac: 'home' },
+      phase: 'home',
+      initiator: 'windows',
+      responder: 'mac',
+      direction: 'in',
+      receiveMode: 'virtual',
+      session: null,
+      result: null,
+      manualFor: null,
+      menu: false,
+      mics: { windows: '内置麦克风', mac: 'MacBook 麦克风' },
+      discovery: { windows: true, mac: true },
+      reconnect: { windows: true, mac: true },
+      gain: { windows: 0, mac: 0 },
+      muted: { windows: false, mac: false }
+    });
+    let state = initialState();
+    let countdownTimer;
+    let durationTimer;
+    let transitionTimer;
+    let recoveryTimer;
+    let toastTimers = {};
+    const root = document.getElementById('prototype');
+    const announcer = document.getElementById('announcer');
+    let announceTimer;
+
+    function announce(message) {
+      clearTimeout(announceTimer);
+      announcer.textContent = '';
+      announceTimer = setTimeout(() => { announcer.textContent = message; }, 30);
+    }
+    function focusHeading(id) {
+      const heading = document.querySelector(`[data-window="${id}"] h1`);
+      if (!heading) return;
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    }
+
+    function peerList(id) {
+      const peer = state.devices[other(id)];
+      const extra = id === 'windows'
+        ? { id: 'mini', name: 'Living Room mini', os: 'macOS', ip: '192.168.1.48', online: false }
+        : { id: 'studio', name: 'Studio PC', os: 'Windows', ip: '192.168.1.51', online: false };
+      return [{ ...peer, online: true }, extra];
+    }
+    function receiverOf(session) {
+      return session.direction === 'in' ? session.initiator : session.responder;
+    }
+    function senderOf(session) {
+      return session.direction === 'in' ? session.responder : session.initiator;
+    }
+    function outputName(session) {
+      const receiver = state.devices[receiverOf(session)];
+      return session.receiveMode === 'virtual' ? receiver.virtual : `${receiver.name} 扬声器`;
+    }
+    function outputDetail(session) {
+      const receiver = state.devices[receiverOf(session)];
+      return session.receiveMode === 'virtual' ? `${receiver.virtualInput} · 48 kHz` : '本机扬声器试听 · 48 kHz';
+    }
+    function sessionSource(session) {
+      return state.devices[senderOf(session)];
+    }
+    function sessionDestination(session) {
+      return state.devices[receiverOf(session)];
+    }
+    function formatTime(seconds) {
+      return `00:${String(Math.max(0, seconds)).padStart(2, '0')}`;
+    }
+    function formatDuration(seconds) {
+      const mins = Math.floor(seconds / 60);
+      const secs = seconds % 60;
+      return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    }
+    function formatData(bytes) {
+      if (bytes < 1000) return `${bytes} B`;
+      if (bytes < 1000000) return `${(bytes / 1000).toFixed(1)} kB`;
+      return `${(bytes / 1000000).toFixed(2)} MB`;
+    }
+    function formatGain(db) {
+      return `${db > 0 ? '+' : ''}${db} dB`;
+    }
+    function updateLiveStats() {
+      if (!state.session) return;
+      const total = state.session.elapsed * 48000 * 2;
+      document.querySelectorAll('[data-duration]').forEach(node => { node.textContent = formatDuration(state.session.elapsed); });
+      document.querySelectorAll('[data-total]').forEach(node => { node.textContent = formatData(total); });
+    }
+    function header() {
+      const step = ['connected', 'interrupted'].includes(state.phase) ? 3 : ['pending', 'connecting', 'result'].includes(state.phase) ? 2 : 1;
+      const steps = ['选择设备', '对端授权', '实时音频'];
+      return `<header class="preview-header">
+        <div class="preview-brand"><span class="brand-mark">${icon('mic', 21)}</span><div><strong>MicLink</strong><small>双设备完整交互原型</small></div></div>
+        <ol class="flow-steps" aria-label="连接流程">${steps.map((label, index) => `<li class="${step === index + 1 ? 'active' : step > index + 1 ? 'done' : ''}"><b>${index + 1}</b>${label}</li>`).join('')}</ol>
+        <div class="preview-actions">
+          <button class="preview-button" data-action="toggle-menu" aria-expanded="${state.menu}">${icon('more', 16)} 演示异常</button>
+          <button class="preview-button" data-action="reset">重置演示</button>
+          ${state.menu ? `<div class="scenario-menu"><p>在对应阶段触发异常，观察两台设备的同步结果。</p>
+            <button data-action="simulate-timeout" ${state.phase === 'pending' ? '' : 'disabled'}>授权超时${state.phase === 'pending' ? '' : ' · 等待授权时可用'}</button>
+            <button data-action="simulate-busy" ${state.phase === 'pending' ? '' : 'disabled'}>对端忙碌${state.phase === 'pending' ? '' : ' · 等待授权时可用'}</button>
+            <button data-action="simulate-network" ${state.phase === 'connected' ? '' : 'disabled'}>网络中断${state.phase === 'connected' ? '' : ' · 已连接时可用'}</button>
+          </div>` : ''}
+        </div>
+      </header>`;
+    }
+    function appHeader(id) {
+      const device = state.devices[id];
+      const canSettings = !(state.phase === 'pending' && state.responder === id);
+      return `<div class="app-header"><div class="app-brand">${icon('mic', 18)} MicLink</div><span class="local-label">${esc(device.name)} · ${device.os}</span>${canSettings ? `<button class="icon-button" data-action="settings" data-device="${id}" aria-label="${esc(device.name)} 设置">${icon('settings', 18)}</button>` : ''}</div>`;
+    }
+    function deviceRow(device, owner) {
+      return `<button class="device-row" data-action="open-device" data-device="${owner}" data-peer="${device.id}" ${device.online ? '' : 'disabled'} aria-label="${esc(device.name)}，${device.online ? '在线' : '离线'}">
+        <span class="device-icon">${icon(device.os === 'macOS' ? 'laptop' : 'monitor', 21)}</span>
+        <span class="device-copy"><span class="device-name">${esc(device.name)}<i class="dot ${device.online ? '' : 'off'}"></i></span><span class="device-meta">${device.os} · ${device.ip}</span></span>
+        <span class="row-end">${device.online ? '在线' : '离线'}${device.online ? icon('chevron', 15) : ''}</span>
+      </button>`;
+    }
+    function homeView(id) {
+      const list = peerList(id);
+      return `<section class="view" aria-labelledby="home-${id}"><h1 id="home-${id}">附近设备</h1><p class="lead">选择一台电脑，使用它的麦克风，或把本机麦克风分享给它。</p>
+        <div class="network-line"><i class="dot"></i><span>${state.discovery[id] ? `同一局域网 · ${list.filter(item => item.online).length} 台在线` : '自动发现已关闭，可手动输入 IP'}</span><button class="icon-button" data-action="refresh" data-device="${id}" aria-label="刷新设备列表">${icon('refresh', 16)}</button></div>
+        <div class="device-list">${state.discovery[id] ? list.map(device => deviceRow(device, id)).join('') : ''}</div>
+        <button class="manual-button" data-action="manual" data-device="${id}">${icon('plus', 15)} 手动输入 IP</button>
+        <div class="privacy-note">${icon('shield', 13)} 对方同意后才会采集和传输声音</div>
+      </section>`;
+    }
+    function draftSession() {
+      return { direction: state.direction, receiveMode: state.receiveMode, initiator: state.initiator, responder: state.responder };
+    }
+    function configureView(id) {
+      const peer = state.devices[state.responder];
+      const session = draftSession();
+      const receiver = state.devices[receiverOf(session)];
+      const sender = state.devices[senderOf(session)];
+      const receiveLabel = state.direction === 'in' ? '这台电脑如何使用声音' : `${receiver.name} 如何使用声音`;
+      return `<section class="view" aria-labelledby="configure-${id}">
+        <div class="back-row"><button class="back-button" data-action="home" data-device="${id}">${icon('back', 15)} 附近设备</button></div>
+        <h1 id="configure-${id}">${esc(peer.name)}</h1><p class="lead">${peer.os} · ${peer.ip} · 在线</p>
+        <span class="section-label">选择音频方向</span>
+        <div class="direction-switch" role="group" aria-label="音频方向">
+          <button class="direction-option ${state.direction === 'in' ? 'selected' : ''}" data-action="direction" data-direction="in" aria-pressed="${state.direction === 'in'}">${icon('down', 20)}<span><strong>使用它的麦克风</strong><small>${esc(peer.name)} → ${esc(state.devices[id].name)}</small></span></button>
+          <button class="direction-option ${state.direction === 'out' ? 'selected' : ''}" data-action="direction" data-direction="out" aria-pressed="${state.direction === 'out'}">${icon('up', 20)}<span><strong>分享本机麦克风</strong><small>${esc(state.devices[id].name)} → ${esc(peer.name)}</small></span></button>
+        </div>
+        ${state.direction === 'out' ? `<div class="field"><label for="source-mic">本机麦克风</label><select id="source-mic" data-action="mic" data-device="${id}"><option>${esc(state.mics[id])}</option><option>USB Audio Device</option><option>外置声卡 · 输入 1</option></select></div>` : ''}
+        <span class="section-label">${esc(receiveLabel)}</span>
+        <div class="mode-options">
+          <label class="mode-option"><input type="radio" name="receive-mode" value="virtual" data-action="receive-mode" ${state.receiveMode === 'virtual' ? 'checked' : ''}><span><strong>作为虚拟麦克风</strong><small>通过 ${esc(receiver.virtual)} 供 Typeless、Zoom 等应用使用</small></span></label>
+          <label class="mode-option"><input type="radio" name="receive-mode" value="speakers" data-action="receive-mode" ${state.receiveMode === 'speakers' ? 'checked' : ''}><span><strong>仅通过扬声器试听</strong><small>直接使用 ${esc(receiver.name)} 的扬声器，不需要虚拟声卡</small></span></label>
+        </div>
+        <div class="readiness">${icon('check', 15)}<span>${state.receiveMode === 'virtual' ? `${esc(receiver.virtual)} 已就绪 · 48 kHz` : `${esc(receiver.name)} 默认扬声器已就绪`}</span></div>
+        <div class="view-actions"><button class="button primary full" data-action="send-request">${state.direction === 'in' ? '请求使用麦克风' : '请求分享麦克风'} ${icon('arrow', 16)}</button></div>
+        <p class="privacy-note">${esc(sender.name)} 只会在对方同意后启动采集</p>
+      </section>`;
+    }
+    function routeSheet(session) {
+      const source = sessionSource(session);
+      const destination = sessionDestination(session);
+      return `<div class="route-sheet">
+        <div class="route-row"><span class="device-icon">${icon('mic', 20)}</span><div class="route-copy"><strong>${esc(source.name)} 的麦克风</strong><small>${esc(state.mics[source.id])}</small></div><span class="route-tag">声音来源</span></div>
+        <div class="route-row"><span class="device-icon">${icon(session.receiveMode === 'virtual' ? 'arrow' : 'speaker', 20)}</span><div class="route-copy"><strong>${esc(outputName(session))}</strong><small>${esc(outputDetail(session))}</small></div><span class="route-tag">接收位置</span></div>
+      </div>`;
+    }
+    function pendingView(id) {
+      const session = state.session;
+      const peer = state.devices[state.responder];
+      return `<section class="view" aria-labelledby="pending-${id}"><h1 id="pending-${id}">等待 ${esc(peer.name)} 同意</h1><p class="lead">对方接受后，才会开始采集和发送音频。</p>
+        <div class="status-line amber"><i class="dot amber"></i>授权请求已送达</div>
+        ${routeSheet(session)}
+        <div class="request-meta"><span>请求 ${session.id}</span><span>剩余 <strong data-countdown>${formatTime(session.remaining)}</strong></span></div>
+        <p class="waiting-note">音频方向与接收用途已锁定。拒绝、取消或超时都不会启动麦克风。</p>
+        <div class="view-actions"><button class="button quiet" data-action="cancel-pending">返回设备列表</button><button class="button push" data-action="cancel-pending">取消请求</button></div>
+      </section>`;
+    }
+    function connectingView(id) {
+      const session = state.session;
+      const isSender = senderOf(session) === id;
+      return `<section class="view" aria-labelledby="connecting-${id}"><div class="connecting-symbol">${icon('wifi', 33)}</div><div class="connecting-copy"><h1 id="connecting-${id}">授权通过，正在连接</h1><p class="lead">${isSender ? '正在打开本机麦克风并建立音频通道。' : '正在打开接收设备并等待实时音频。'}</p></div>${routeSheet(session)}<div class="request-meta"><span>请求 ${session.id}</span><span>48 kHz · mono</span></div></section>`;
+    }
+    function audioMuted(id) {
+      if (!state.session) return state.muted[id];
+      return state.muted[id] || (receiverOf(state.session) === id && state.muted[senderOf(state.session)]);
+    }
+    function waveform(id) {
+      const heights = [11,23,16,33,21,39,27,15,35,42,24,13,31,20,37,24,14,28,18,39,25,15,32,20,12,27,17,34,19,12,25,16];
+      const muted = audioMuted(id);
+      return `<div class="waveform ${muted ? 'muted' : ''}" aria-label="${muted ? '音频已静音' : '实时音频电平'}">${heights.map(height => `<i style="height:${height}px"></i>`).join('')}</div>`;
+    }
+    function connectedView(id) {
+      const session = state.session;
+      const isSender = senderOf(session) === id;
+      const peer = state.devices[other(id)];
+      return `<section class="view connected-view ${isSender ? 'sender' : ''}" aria-labelledby="connected-${id}">
+        <h1 id="connected-${id}">${isSender ? `正在与 ${esc(peer.name)} 共享` : `${esc(peer.name)} 的麦克风已接入`}</h1>
+        <p class="lead">${isSender ? '本机声音正在通过局域网发送到对端。' : session.receiveMode === 'speakers' ? '远端声音正在通过本机扬声器播放。' : '远端麦克风已经成为这台电脑的音频输入。'}</p>
+        <div class="status-line"><i class="dot"></i>已连接 · <span data-duration>${formatDuration(session.elapsed)}</span></div>
+        ${isSender ? `<div class="field"><label for="live-mic-${id}">本机麦克风</label><select id="live-mic-${id}" data-action="mic" data-device="${id}"><option>${esc(state.mics[id])}</option><option>USB Audio Device</option><option>外置声卡 · 输入 1</option></select></div>` : ''}
+        ${routeSheet(session)}
+        <div class="level-block"><div class="level-label"><span>${isSender ? '本机输入电平' : '远端输入电平'}</span><span>${state.muted[id] ? '本机已静音' : audioMuted(id) ? '对端已静音' : '实时'}</span></div>${waveform(id)}</div>
+        <div class="stats"><div class="stat"><strong>18 ms</strong><span>网络 RTT</span></div><div class="stat"><strong>0.0%</strong><span>丢包</span></div><div class="stat"><strong>48 kHz</strong><span>16-bit · mono</span></div><div class="stat"><strong>96.0 kB/s</strong><span>累计 <i data-total>${formatData(session.elapsed * 48000 * 2)}</i></span></div></div>
+        <div class="volume-row"><button class="icon-button" data-action="mute" data-device="${id}" aria-label="${state.muted[id] ? '取消静音' : '静音'}">${icon(state.muted[id] ? 'mute' : 'speaker', 18)}</button><input type="range" min="-24" max="24" step="1" value="${state.gain[id]}" data-action="gain" data-device="${id}" aria-label="增益，0 dB 为原始音量，负值衰减，正值增益" title="0 dB 为原始音量，向右增加增益，向左衰减"><span data-gain>${formatGain(state.gain[id])}</span></div>
+        <div class="view-actions"><button class="button quiet" data-action="settings" data-device="${id}">设备检查</button><button class="button danger push" data-action="disconnect" data-device="${id}">${isSender ? '停止共享' : '停止使用'}</button></div>
+      </section>`;
+    }
+    function interruptedView(id) {
+      const session = state.session;
+      return `<section class="view" aria-labelledby="interrupted-${id}"><div class="result-icon" style="color:var(--amber);background:var(--amber-soft);border-color:#d6bb88">${icon('wifi', 29)}</div><div class="result-copy"><h1 id="interrupted-${id}">音频传输已中断</h1><p class="lead">当前输出静音。${state.reconnect.windows && state.reconnect.mac ? '两端均允许自动重连，正在保留本次授权并尝试恢复。' : '自动重连未在两端同时开启，可以手动恢复。'}</p></div><div class="status-line amber" style="justify-content:center"><i class="dot amber"></i>网络暂时不可用</div>${routeSheet(session)}<div class="request-meta"><span>请求 ${session.id}</span><span>主动停止后不自动重启</span></div><div class="view-actions"><button class="button danger" data-action="disconnect" data-device="${id}">停止连接</button><button class="button primary push" data-action="recover" data-device="${id}">${icon('refresh', 15)} 立即恢复</button></div></section>`;
+    }
+    const resultContent = {
+      rejected: { icon: 'close', title: '对方拒绝了这次请求', copy: '没有采集或发送任何音频。你可以返回设备列表，或修改设置后重新发起。' },
+      timeout: { icon: 'clock', title: '授权请求已超时', copy: '对方在 30 秒内没有回应。麦克风没有启动，你可以重新发送请求。' },
+      busy: { icon: 'alert', title: '对方暂时无法处理请求', copy: '对端正在处理另一条同方向会话。请稍等片刻，再重新发起连接。' }
+    };
+    function resultView() {
+      const result = resultContent[state.result] || resultContent.rejected;
+      return `<section class="view" aria-labelledby="result-title"><div class="result-icon">${icon(result.icon, 29)}</div><div class="result-copy"><h1 id="result-title">${result.title}</h1><p class="lead">${result.copy}</p></div>${routeSheet(state.session)}<div class="request-meta"><span>请求 ${state.session.id}</span><span>未开始音频传输</span></div><div class="view-actions"><button class="button" data-action="home" data-device="${state.initiator}">返回设备列表</button><button class="button primary push" data-action="retry">重新发起</button></div></section>`;
+    }
+    function settingsView(id) {
+      const device = state.devices[id];
+      return `<section class="view" aria-labelledby="settings-${id}"><div class="back-row"><button class="back-button" data-action="close-settings" data-device="${id}">${icon('back', 15)} 返回</button></div><h1 id="settings-${id}">设置与设备检查</h1><p class="lead">${esc(device.name)} · ${device.os}</p>
+        <div class="settings-group"><h2>本机</h2><div class="setting-row"><label for="name-${id}">显示名称</label><input class="text-input" id="name-${id}" type="text" value="${esc(device.name)}" data-action="device-name" data-device="${id}" maxlength="28"></div><div class="setting-row"><label for="settings-mic-${id}">默认麦克风</label><select id="settings-mic-${id}" data-action="mic" data-device="${id}"><option>${esc(state.mics[id])}</option><option>USB Audio Device</option><option>外置声卡 · 输入 1</option></select></div></div>
+        <div class="settings-group"><h2>连接</h2><div class="setting-row"><span>自动发现附近设备</span><button class="switch ${state.discovery[id] ? 'on' : ''}" data-action="toggle-discovery" data-device="${id}" role="switch" aria-checked="${state.discovery[id]}" aria-label="自动发现附近设备"></button></div><div class="setting-row"><span>网络恢复后自动重连</span><button class="switch ${state.reconnect[id] ? 'on' : ''}" data-action="toggle-reconnect" data-device="${id}" role="switch" aria-checked="${state.reconnect[id]}" aria-label="网络恢复后自动重连"></button></div><div class="setting-row"><span>音频 / 控制端口</span><span class="setting-value">UDP 5000 / TCP 5001</span></div></div>
+        <div class="settings-group"><h2>设备检查</h2><div class="check-row">${icon('check', 15)} 物理麦克风已就绪</div><div class="check-row">${icon('check', 15)} ${esc(device.virtual)} 输出可用 · 48 kHz</div><div class="check-row">${icon('check', 15)} 麦克风权限已允许</div><div class="settings-links"><a class="button" href="${device.driver}" target="_blank" rel="noreferrer">官方安装指引 ${icon('external', 13)}</a><button class="button" data-action="recheck" data-device="${id}">${icon('refresh', 13)} 重新检测</button></div></div>
+      </section>`;
+    }
+    function incomingDialog() {
+      const session = state.session;
+      const initiator = state.devices[session.initiator];
+      const source = sessionSource(session);
+      const destination = sessionDestination(session);
+      const incomingUse = session.direction === 'in';
+      return `<div class="modal-layer"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="consent-title"><div class="dialog-mark">${icon('shield', 22)}</div><h2 id="consent-title">${incomingUse ? `允许 ${esc(initiator.name)}<br>使用本机麦克风？` : `接受 ${esc(initiator.name)}<br>共享的麦克风？`}</h2><p>${incomingUse ? `对方将通过局域网接收这台电脑的声音。` : `对方将把本机麦克风实时发送到这台电脑。`}本次请求编号为 ${session.id}。</p><div class="dialog-direction">${esc(source.name)} 的麦克风<br>→ ${esc(destination.name)}<span>接收用途：${esc(outputName(session))} · ${esc(outputDetail(session))}</span></div><p>仅在本次连接期间共享，任一端都可以随时停止。</p><div class="dialog-actions"><button class="button" data-action="reject">拒绝</button><button class="button primary" data-action="accept">${incomingUse ? '允许本次使用' : '接受并开始接收'}</button></div></section></div>`;
+    }
+    function manualSheet(id) {
+      const peer = state.devices[other(id)];
+      return `<div class="sheet-layer"><form class="sheet" id="manual-form" data-device="${id}" role="dialog" aria-modal="true" aria-labelledby="manual-title"><h2 id="manual-title">手动添加设备</h2><p>输入同一局域网内设备的 IPv4 地址。本演示可连接 ${esc(peer.name)}（${peer.ip}）。</p><label class="field-label" for="manual-ip">设备 IP</label><input class="text-input" id="manual-ip" name="ip" inputmode="decimal" placeholder="例如 ${peer.ip}" autocomplete="off"><div class="form-error" id="ip-error" role="alert"></div><div class="sheet-actions"><button class="button" type="button" data-action="close-manual">取消</button><button class="button primary" type="submit">查找并连接</button></div></form></div>`;
+    }
+    function connector() {
+      const activeSession = state.session || (state.phase === 'configure' ? draftSession() : null);
+      const status = {
+        home: ['等待发起', '选择任意一台设备开始'],
+        configure: ['待发送', '确认方向与接收用途'],
+        pending: ['等待授权', '对方处理前不会采集声音'],
+        connecting: ['授权通过', '正在打开音频设备'],
+        connected: ['已授权', '48 kHz · 18 ms · 实时音频'],
+        interrupted: ['传输中断', '保留授权，等待网络恢复'],
+        result: [state.result === 'busy' ? '对端忙碌' : state.result === 'timeout' ? '请求超时' : '未获授权', '音频传输未开始']
+      }[state.phase] || ['等待发起', ''];
+      let route = 'WINDOWS ⇄ MAC';
+      let request = 'LOCAL NETWORK';
+      if (activeSession) {
+        route = `${sessionSource(activeSession).name} → ${sessionDestination(activeSession).name}`;
+        request = state.session ? state.session.id : '48 KHZ · MONO · LAN';
+      }
+      const approved = ['connecting', 'connected'].includes(state.phase);
+      const warning = state.phase === 'interrupted';
+      return `<div class="connector ${state.phase === 'connected' ? 'connected' : state.phase === 'interrupted' ? 'interrupted' : ''}"><div class="envelope"><strong>${esc(route)}</strong><small>${esc(request)}</small></div><div class="stamp ${approved ? 'approved' : warning ? 'warning' : ''}">${status[0]}</div><p class="connector-note">${status[1]}</p>${state.phase === 'connected' ? '<i class="packet" aria-hidden="true"></i>' : ''}</div>`;
+    }
+    function deviceWindow(id) {
+      const view = state.views[id];
+      let content = view === 'configure' ? configureView(id) : view === 'pending' ? pendingView(id) : view === 'connecting' ? connectingView(id) : view === 'connected' ? connectedView(id) : view === 'interrupted' ? interruptedView(id) : view === 'result' ? resultView(id) : view === 'settings' ? settingsView(id) : homeView(id);
+      return `<section class="device" data-window="${id}" aria-label="${esc(state.devices[id].name)} 应用窗口">${appHeader(id)}<div class="app-body">${content}</div>${state.phase === 'pending' && state.responder === id ? incomingDialog() : ''}${state.manualFor === id ? manualSheet(id) : ''}<div class="toast" data-toast="${id}" role="status" aria-live="polite"></div></section>`;
+    }
+    function render() {
+      const active = document.activeElement;
+      const focus = active?.dataset?.action ? {
+        action: active.dataset.action,
+        device: active.dataset.device,
+        direction: active.dataset.direction,
+        value: active.value
+      } : null;
+      root.innerHTML = `${header()}<div class="workspace" data-initiator="${state.initiator}">${deviceWindow('windows')}${connector()}${deviceWindow('mac')}</div>`;
+      if (!focus) return;
+      const target = [...root.querySelectorAll(`[data-action="${focus.action}"]`)].find(element =>
+        (!focus.device || element.dataset.device === focus.device) &&
+        (!focus.direction || element.dataset.direction === focus.direction) &&
+        (focus.action !== 'receive-mode' || element.value === focus.value)
+      );
+      target?.focus({ preventScroll: true });
+    }
+    function showToast(id, message) {
+      const toast = document.querySelector(`[data-toast="${id}"]`);
+      if (!toast) return;
+      clearTimeout(toastTimers[id]);
+      toast.textContent = message;
+      toast.classList.add('show');
+      toastTimers[id] = setTimeout(() => toast.classList.remove('show'), 2400);
+    }
+    function clearTimers() {
+      clearInterval(countdownTimer);
+      clearInterval(durationTimer);
+      clearTimeout(transitionTimer);
+      clearTimeout(recoveryTimer);
+    }
+    function openDevice(initiator) {
+      clearTimers();
+      state.initiator = initiator;
+      state.responder = other(initiator);
+      state.direction = 'in';
+      state.receiveMode = 'virtual';
+      state.phase = 'configure';
+      state.views = { windows: 'home', mac: 'home' };
+      state.views[initiator] = 'configure';
+      state.session = null;
+      state.result = null;
+      state.manualFor = null;
+      state.menu = false;
+      render();
+      focusHeading(initiator);
+      announce(`已选择 ${state.devices[state.responder].name}，请确认音频方向与接收用途`);
+    }
+    function goHome(id) {
+      if (state.phase === 'pending') {
+        cancelPending();
+        return;
+      }
+      if (['connected', 'interrupted'].includes(state.phase)) {
+        disconnect(id);
+        return;
+      }
+      clearTimers();
+      state.phase = 'home';
+      state.views = { windows: 'home', mac: 'home' };
+      state.session = null;
+      state.result = null;
+      state.menu = false;
+      render();
+      focusHeading(id);
+      announce('已返回附近设备');
+    }
+    function sendRequest() {
+      clearTimers();
+      state.session = {
+        id: `ML-${Math.floor(1000 + Math.random() * 9000)}`,
+        direction: state.direction,
+        receiveMode: state.receiveMode,
+        initiator: state.initiator,
+        responder: state.responder,
+        remaining: 30,
+        elapsed: 0
+      };
+      state.phase = 'pending';
+      state.views = { windows: 'home', mac: 'home' };
+      state.views[state.initiator] = 'pending';
+      render();
+      document.querySelector('[data-action="accept"]')?.focus();
+      announce(`请求已发送，等待 ${state.devices[state.responder].name} 授权`);
+      countdownTimer = setInterval(() => {
+        if (state.phase !== 'pending') return;
+        state.session.remaining -= 1;
+        document.querySelectorAll('[data-countdown]').forEach(node => { node.textContent = formatTime(state.session.remaining); });
+        if (state.session.remaining <= 0) finishWithResult('timeout');
+      }, 1000);
+    }
+    function acceptRequest() {
+      clearInterval(countdownTimer);
+      state.phase = 'connecting';
+      state.views = { windows: 'connecting', mac: 'connecting' };
+      render();
+      focusHeading(state.initiator);
+      announce('对方已允许，正在建立音频连接');
+      transitionTimer = setTimeout(() => {
+        state.phase = 'connected';
+        state.session.elapsed = 0;
+        state.views = { windows: 'connected', mac: 'connected' };
+        render();
+        focusHeading(state.initiator);
+        announce('音频已连接，两台设备开始实时传输');
+        showToast(senderOf(state.session), '麦克风已启动，仅用于本次授权');
+        durationTimer = setInterval(() => {
+          if (state.phase !== 'connected') return;
+          state.session.elapsed += 1;
+          updateLiveStats();
+        }, 1000);
+      }, 1100);
+    }
+    function finishWithResult(type) {
+      clearTimers();
+      const initiator = state.initiator;
+      const responder = state.responder;
+      state.result = type;
+      state.phase = 'result';
+      state.views = { windows: 'home', mac: 'home' };
+      state.views[initiator] = 'result';
+      state.menu = false;
+      render();
+      focusHeading(initiator);
+      announce(resultContent[type].title);
+      const messages = { rejected: '已拒绝请求，麦克风未启动', timeout: '请求已超时，麦克风未启动', busy: '当前方向已有会话，请求未处理' };
+      showToast(responder, messages[type]);
+    }
+    function cancelPending() {
+      const responder = state.responder;
+      clearTimers();
+      state.phase = 'home';
+      state.views = { windows: 'home', mac: 'home' };
+      state.session = null;
+      state.menu = false;
+      render();
+      focusHeading(state.initiator);
+      announce('连接请求已取消，未启动音频');
+      showToast(state.initiator, '请求已取消，未启动音频');
+      showToast(responder, '对方已取消连接请求');
+    }
+    function disconnect(id) {
+      const peer = other(id);
+      clearTimers();
+      state.phase = 'home';
+      state.views = { windows: 'home', mac: 'home' };
+      state.session = null;
+      state.result = null;
+      state.menu = false;
+      render();
+      focusHeading(id);
+      announce('音频会话已结束，两端麦克风均已停止');
+      showToast(id, '连接已停止，麦克风已关闭');
+      showToast(peer, '对端已停止，本次音频会话已结束');
+    }
+    function interruptNetwork() {
+      if (state.phase !== 'connected') return;
+      clearInterval(durationTimer);
+      state.phase = 'interrupted';
+      state.views = { windows: 'interrupted', mac: 'interrupted' };
+      state.menu = false;
+      render();
+      focusHeading(state.initiator);
+      announce('网络中断，当前音频输出静音');
+      recoveryTimer = setTimeout(() => {
+        if (state.phase === 'interrupted' && state.reconnect.windows && state.reconnect.mac) recoverNetwork();
+      }, 5000);
+    }
+    function recoverNetwork() {
+      if (state.phase !== 'interrupted') return;
+      clearTimeout(recoveryTimer);
+      state.phase = 'connected';
+      state.views = { windows: 'connected', mac: 'connected' };
+      render();
+      focusHeading(state.initiator);
+      announce('网络与音频连接已恢复');
+      showToast(state.initiator, '网络已恢复，沿用本次授权继续传输');
+      showToast(state.responder, '音频连接已恢复');
+      durationTimer = setInterval(() => {
+        if (state.phase !== 'connected') return;
+        state.session.elapsed += 1;
+        updateLiveStats();
+      }, 1000);
+    }
+
+    root.addEventListener('click', event => {
+      const button = event.target.closest('[data-action]');
+      if (!button || button.disabled) {
+        if (state.menu && !event.target.closest('.scenario-menu')) { state.menu = false; render(); }
+        return;
+      }
+      const action = button.dataset.action;
+      const id = button.dataset.device;
+      if (action === 'toggle-menu') { state.menu = !state.menu; render(); }
+      if (action === 'reset') {
+        clearTimers();
+        Object.values(toastTimers).forEach(clearTimeout);
+        state = initialState();
+        render();
+      }
+      if (action === 'open-device') openDevice(id);
+      if (action === 'home') goHome(id);
+      if (action === 'direction') { state.direction = button.dataset.direction; render(); }
+      if (action === 'send-request') sendRequest();
+      if (action === 'accept') acceptRequest();
+      if (action === 'reject') finishWithResult('rejected');
+      if (action === 'cancel-pending') cancelPending();
+      if (action === 'retry') openDevice(state.initiator);
+      if (action === 'disconnect') disconnect(id);
+      if (action === 'simulate-timeout') finishWithResult('timeout');
+      if (action === 'simulate-busy') finishWithResult('busy');
+      if (action === 'simulate-network') interruptNetwork();
+      if (action === 'recover') recoverNetwork();
+      if (action === 'refresh') showToast(id, state.discovery[id] ? '设备列表已刷新' : '自动发现已关闭，请手动输入 IP');
+      if (action === 'manual') { state.manualFor = id; state.menu = false; render(); document.getElementById('manual-ip')?.focus(); }
+      if (action === 'close-manual') { state.manualFor = null; render(); }
+      if (action === 'settings') {
+        state.previousViews[id] = state.views[id];
+        state.views[id] = 'settings';
+        state.menu = false;
+        render();
+        focusHeading(id);
+        announce('设置与设备检查');
+      }
+      if (action === 'close-settings') { state.views[id] = state.previousViews[id]; render(); focusHeading(id); }
+      if (action === 'toggle-discovery') { state.discovery[id] = !state.discovery[id]; render(); }
+      if (action === 'toggle-reconnect') { state.reconnect[id] = !state.reconnect[id]; render(); }
+      if (action === 'recheck') showToast(id, '检测完成：麦克风、权限和虚拟声卡均可用');
+      if (action === 'mute') {
+        state.muted[id] = !state.muted[id];
+        render();
+        announce(state.muted[id] && senderOf(state.session) === id ? '发送端已静音，接收端同步停止声音' : `${state.devices[id].name} ${state.muted[id] ? '本机已静音' : '已取消静音'}`);
+      }
+    });
+    root.addEventListener('change', event => {
+      const control = event.target;
+      const id = control.dataset.device;
+      if (control.dataset.action === 'receive-mode') { state.receiveMode = control.value; render(); }
+      if (control.dataset.action === 'mic') {
+        state.mics[id] = control.value;
+        render();
+        showToast(id, `麦克风已切换：${control.value}`);
+      }
+      if (control.dataset.action === 'device-name') {
+        const name = control.value.trim();
+        if (!name) { control.value = state.devices[id].name; showToast(id, '设备名称不能为空'); return; }
+        state.devices[id].name = name;
+        render();
+        showToast(id, `本机显示名称已改为 ${name}`);
+      }
+    });
+    root.addEventListener('input', event => {
+      const control = event.target;
+      if (control.dataset.action !== 'gain') return;
+      const id = control.dataset.device;
+      state.gain[id] = Number(control.value);
+      const label = document.querySelector(`[data-window="${id}"] [data-gain]`);
+      if (label) label.textContent = formatGain(state.gain[id]);
+    });
+    root.addEventListener('submit', event => {
+      if (event.target.id !== 'manual-form') return;
+      event.preventDefault();
+      const id = event.target.dataset.device;
+      const ip = new FormData(event.target).get('ip').trim();
+      const error = event.target.querySelector('#ip-error');
+      const parts = ip.split('.');
+      const valid = parts.length === 4 && parts.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+      if (!valid) { error.textContent = '请输入有效的 IPv4 地址，例如 192.168.1.20。'; return; }
+      const peer = state.devices[other(id)];
+      if (ip !== peer.ip) { error.textContent = `未发现 ${ip}。请检查地址，或输入 ${peer.name} 的 ${peer.ip}。`; return; }
+      openDevice(id);
+      showToast(id, `已通过 IP 找到 ${peer.name}`);
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        if (state.manualFor) { state.manualFor = null; render(); }
+        else if (state.menu) { state.menu = false; render(); }
+      }
+      if (event.key === 'Tab') {
+        const dialog = document.querySelector('[role="dialog"]');
+        if (!dialog) return;
+        const focusable = [...dialog.querySelectorAll('button:not(:disabled), input, select, a[href]')];
+        if (!focusable.length) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      }
+    });
+    render();
+  </script>
+</body>
+</html>

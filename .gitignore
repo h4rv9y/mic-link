@@ -1,0 +1,16 @@
+# Local agent and design tooling
+.agent/
+.agents/
+.opencode/
+.codex/
+.impeccable/
+
+# Go build outputs
+/MicLink.exe
+/miclink
+/miclink.exe
+
+# OS and log files
+.DS_Store
+Thumbs.db
+*.log
