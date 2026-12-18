@@ -66,10 +66,6 @@ type SessionSnapshot struct {
 	TotalText           string
 	GainDB              float64
 	Muted               bool
-	AutoGain            bool
-	Limiter             bool
-	AGCGainDB           float64
-	LimiterReductionDB  float64
 	Levels              [audio.MeterBarCount]float32
 	AutoReconnectActive bool
 	StatusMessage       string

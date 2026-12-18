@@ -465,52 +465,6 @@ func (m *Manager) SetMuted(direction string, muted bool) {
 	}
 }
 
-// SetAutoGain enables or disables automatic gain control, persists config, and applies live.
-func (m *Manager) SetAutoGain(enabled bool) {
-	m.mu.Lock()
-	if m.cfg.AutoGainEnabled() == enabled {
-		m.mu.Unlock()
-		return
-	}
-	m.cfg.SetAutoGain(enabled)
-	cfg := m.cfg
-	inSess := m.inbound
-	outSess := m.outbound
-	m.mu.Unlock()
-
-	_ = m.store.Save(cfg)
-	if inSess != nil && inSess.route != nil {
-		inSess.route.SetAutoGain(enabled)
-	}
-	if outSess != nil && outSess.route != nil {
-		outSess.route.SetAutoGain(enabled)
-	}
-	m.emitSnapshot()
-}
-
-// SetLimiter enables or disables the compressor/limiter, persists config, and applies live.
-func (m *Manager) SetLimiter(enabled bool) {
-	m.mu.Lock()
-	if m.cfg.LimiterEnabled() == enabled {
-		m.mu.Unlock()
-		return
-	}
-	m.cfg.SetLimiter(enabled)
-	cfg := m.cfg
-	inSess := m.inbound
-	outSess := m.outbound
-	m.mu.Unlock()
-
-	_ = m.store.Save(cfg)
-	if inSess != nil && inSess.route != nil {
-		inSess.route.SetLimiter(enabled)
-	}
-	if outSess != nil && outSess.route != nil {
-		outSess.route.SetLimiter(enabled)
-	}
-	m.emitSnapshot()
-}
-
 // ProbeManualIP connects to a manually entered IPv4 (or IPv4:port) to verify MicLink availability.
 func (m *Manager) ProbeManualIP(ctx context.Context, raw string) (discovery.Peer, error) {
 	raw = strings.TrimSpace(raw)
@@ -663,8 +617,6 @@ func (m *Manager) StartSession(peer discovery.Peer, direction, receiveMode strin
 	sessID := protocol.NewSessionID()
 	token := protocol.NewSessionToken()
 	sess := newLiveSession(peer, direction, receiveMode, reqID, sessID, token, true)
-	sess.route.SetAutoGain(cfg.AutoGainEnabled())
-	sess.route.SetLimiter(cfg.LimiterEnabled())
 	sess.pendingExpiry = time.Now().Add(protocol.AuthorizationTimeout)
 
 	m.populateRouteLabels(sess, cfg, diag, "", "", "")
@@ -1116,8 +1068,6 @@ func (m *Manager) handleConnectRequest(conn *transport.ControlConn, req protocol
 	cfg := m.cfg
 	diag := m.diag
 	tempSess := newLiveSession(peer, localDir, receiveMode, req.RequestID, req.SessionID, req.SessionToken, false)
-	tempSess.route.SetAutoGain(cfg.AutoGainEnabled())
-	tempSess.route.SetLimiter(cfg.LimiterEnabled())
 	m.populateRouteLabels(tempSess, cfg, diag, req.SourceDevice, "", "")
 
 	auth := &incomingAuth{
@@ -2095,10 +2045,6 @@ func buildSessionSnapshot(sess *liveSession, bothActive bool) *SessionSnapshot {
 	if sess.route != nil {
 		snap.GainDB = sess.route.GainDB()
 		snap.Muted = sess.route.Muted()
-		snap.AutoGain = sess.route.AutoGain()
-		snap.Limiter = sess.route.Limiter()
-		snap.AGCGainDB = sess.route.CurrentAGCGainDB()
-		snap.LimiterReductionDB = sess.route.CurrentLimiterReductionDB()
 	}
 	if sess.meter != nil {
 		snap.Levels = sess.meter.Bars()

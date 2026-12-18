@@ -27,33 +27,7 @@ type Config struct {
 	AudioPort        int    `json:"audio_port"`
 	DiscoveryEnabled bool   `json:"discovery_enabled"`
 	AutoReconnect    bool   `json:"auto_reconnect"`
-	AutoGain         *bool  `json:"auto_gain,omitempty"`
-	Limiter          *bool  `json:"limiter,omitempty"`
 }
-
-func boolPtr(v bool) *bool { return &v }
-
-// AutoGainEnabled returns whether automatic gain control is enabled (defaults to true).
-func (c Config) AutoGainEnabled() bool {
-	if c.AutoGain == nil {
-		return true
-	}
-	return *c.AutoGain
-}
-
-// LimiterEnabled returns whether the compressor/limiter is enabled (defaults to true).
-func (c Config) LimiterEnabled() bool {
-	if c.Limiter == nil {
-		return true
-	}
-	return *c.Limiter
-}
-
-// SetAutoGain updates the AutoGain config flag.
-func (c *Config) SetAutoGain(v bool) { c.AutoGain = boolPtr(v) }
-
-// SetLimiter updates the Limiter config flag.
-func (c *Config) SetLimiter(v bool) { c.Limiter = boolPtr(v) }
 
 // Store manages reading and writing Config on disk.
 type Store struct {
@@ -98,8 +72,6 @@ func Default() Config {
 		AudioPort:        DefaultAudioPort,
 		DiscoveryEnabled: true,
 		AutoReconnect:    true,
-		AutoGain:         boolPtr(true),
-		Limiter:          boolPtr(true),
 	}
 }
 
@@ -138,14 +110,6 @@ func (s *Store) Load() (Config, error) {
 	}
 	if cfg.AudioPort <= 0 || cfg.AudioPort > 65535 {
 		cfg.AudioPort = DefaultAudioPort
-		changed = true
-	}
-	if cfg.AutoGain == nil {
-		cfg.AutoGain = boolPtr(true)
-		changed = true
-	}
-	if cfg.Limiter == nil {
-		cfg.Limiter = boolPtr(true)
 		changed = true
 	}
 	if changed {

@@ -72,18 +72,6 @@ func (a *App) bindSettingWatchers() {
 		}
 		go a.Manager.SetAutoReconnect(v)
 	})
-	ui.Watch(func() bool { return a.AutoGain.Get() }, func(v, prev bool) {
-		if a.syncingControls || v == prev {
-			return
-		}
-		go a.Manager.SetAutoGain(v)
-	})
-	ui.Watch(func() bool { return a.Limiter.Get() }, func(v, prev bool) {
-		if a.syncingControls || v == prev {
-			return
-		}
-		go a.Manager.SetLimiter(v)
-	})
 	ui.Watch(func() float64 { return a.Gain.Get() }, func(v, prev float64) {
 		if a.syncingControls {
 			return

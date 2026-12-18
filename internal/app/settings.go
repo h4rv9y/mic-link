@@ -21,14 +21,6 @@ func (a *App) settingsPage() {
 				ui.Select(a.InputDevice, a.InputOptions).Label("默认麦克风").Style(s.Width(210))
 			})
 		})
-		settingsGroup("音频处理", func() {
-			settingRow("自动音量（AGC）", func() {
-				ui.Switch(a.AutoGain, "").Label("自动音量（AGC）")
-			})
-			settingRow("防爆音压限（Limiter）", func() {
-				ui.Switch(a.Limiter, "").Label("防爆音压限（Limiter）")
-			})
-		})
 		settingsGroup("连接", func() {
 			settingRow("自动发现附近设备", func() {
 				ui.Switch(a.DiscoveryEnabled, "").Label("自动发现附近设备")
