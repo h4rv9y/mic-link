@@ -508,7 +508,7 @@ func (a *App) updateLiveTelemetry(s *Session) {
 }
 
 func (a *App) syncControlsFromSession(s *Session) {
-	if s == nil {
+	if s == nil || s.Direction != session.DirectionInbound {
 		return
 	}
 	a.syncingControls = true

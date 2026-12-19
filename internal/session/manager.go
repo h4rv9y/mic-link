@@ -443,8 +443,12 @@ func (m *Manager) SetAutoReconnect(enabled bool) {
 	m.emitSnapshot()
 }
 
-// SetGain sets live audio gain (-24..+24 dB) on the specified session direction.
+// SetGain sets live audio gain (-24..+24 dB) on the inbound (receiver) session.
+// Outbound (sender) audio is always transmitted at unity gain (0 dB).
 func (m *Manager) SetGain(direction string, gainDB float64) {
+	if direction != DirectionInbound {
+		return
+	}
 	m.mu.Lock()
 	sess := m.sessionForDirectionLocked(direction)
 	m.mu.Unlock()
@@ -454,8 +458,12 @@ func (m *Manager) SetGain(direction string, gainDB float64) {
 	}
 }
 
-// SetMuted toggles mute on the specified session direction.
+// SetMuted toggles mute on the inbound (receiver) session.
+// Outbound (sender) mute control is not exposed; receivers adjust locally.
 func (m *Manager) SetMuted(direction string, muted bool) {
+	if direction != DirectionInbound {
+		return
+	}
 	m.mu.Lock()
 	sess := m.sessionForDirectionLocked(direction)
 	m.mu.Unlock()

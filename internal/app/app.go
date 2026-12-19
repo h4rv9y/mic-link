@@ -3,6 +3,7 @@ package app
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/h4rv9y/mic-link/internal/session"
 )
 
 func (a *App) View() {
@@ -73,16 +74,16 @@ func (a *App) bindSettingWatchers() {
 		go a.Manager.SetAutoReconnect(v)
 	})
 	ui.Watch(func() float64 { return a.Gain.Get() }, func(v, prev float64) {
-		if a.syncingControls {
+		if a.syncingControls || a.ActiveDirection.Peek() != session.DirectionInbound {
 			return
 		}
-		a.Manager.SetGain(a.ActiveDirection.Peek(), v)
+		a.Manager.SetGain(session.DirectionInbound, v)
 	})
 	ui.Watch(func() bool { return a.Muted.Get() }, func(v, prev bool) {
-		if a.syncingControls {
+		if a.syncingControls || a.ActiveDirection.Peek() != session.DirectionInbound {
 			return
 		}
-		a.Manager.SetMuted(a.ActiveDirection.Peek(), v)
+		a.Manager.SetMuted(session.DirectionInbound, v)
 	})
 }
 

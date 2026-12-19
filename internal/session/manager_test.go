@@ -12,6 +12,7 @@ import (
 
 	"github.com/h4rv9y/mic-link/internal/audio"
 	"github.com/h4rv9y/mic-link/internal/config"
+	"github.com/h4rv9y/mic-link/internal/discovery"
 	"github.com/h4rv9y/mic-link/internal/protocol"
 )
 
@@ -453,6 +454,33 @@ func TestBusyAndAutoReconnectResume(t *testing.T) {
 	}
 
 	mgrA.StopSession(DirectionInbound)
+}
+
+func TestGainAndMuteInboundOnly(t *testing.T) {
+	eng := newFakeAudioEngine(true)
+	mgr := newTestPeer(t, "Host", eng)
+
+	peer := discovery.Peer{ID: "peer-1", Name: "Peer", IP: "127.0.0.1", ControlPort: 19999}
+	inSess := newLiveSession(peer, DirectionInbound, protocol.ReceiveModeSpeakers, "req-in", 1, "tok-in", true)
+	outSess := newLiveSession(peer, DirectionOutbound, protocol.ReceiveModeVirtual, "req-out", 2, "tok-out", false)
+
+	mgr.mu.Lock()
+	mgr.inbound = inSess
+	mgr.outbound = outSess
+	mgr.mu.Unlock()
+
+	mgr.SetGain(DirectionInbound, 6)
+	mgr.SetMuted(DirectionInbound, true)
+	mgr.SetGain(DirectionOutbound, -12)
+	mgr.SetMuted(DirectionOutbound, true)
+
+	snap := mgr.Snapshot()
+	if snap.Inbound == nil || snap.Inbound.GainDB != 6 || !snap.Inbound.Muted {
+		t.Fatalf("expected inbound gain=6 muted=true, got %+v", snap.Inbound)
+	}
+	if snap.Outbound == nil || snap.Outbound.GainDB != 0 || snap.Outbound.Muted {
+		t.Fatalf("expected outbound gain=0 muted=false, got %+v", snap.Outbound)
+	}
 }
 
 func itoa(n int) string {

@@ -444,19 +444,21 @@ func (a *App) connectedPage() {
 				statSignalLabel(a.LiveRate, a.LiveTotal)
 			})
 
-			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Padding(18, 0, 0)).Children(func() {
-				ui.Button("").Label("静音").Style(iconButton).OnClick(func() { a.Muted.Set(!a.Muted.Peek()) }).Children(func() {
-					ui.Dynamic(func() {
-						if a.Muted.Get() {
-							icon(muteIcon, 18)
-						} else {
-							icon(speakerIcon, 18)
-						}
+			if !isSender {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Padding(18, 0, 0)).Children(func() {
+					ui.Button("").Label("静音").Style(iconButton).OnClick(func() { a.Muted.Set(!a.Muted.Peek()) }).Children(func() {
+						ui.Dynamic(func() {
+							if a.Muted.Get() {
+								icon(muteIcon, 18)
+							} else {
+								icon(speakerIcon, 18)
+							}
+						})
 					})
+					ui.Slider(a.Gain, -24, 24).Label("增益，0 dB 为原始音量").Style(s.Grow(1))
+					ui.Text(func() string { return formatGain(a.Gain.Get()) }).Style(s.FontSize(11), muted, s.Width(48), s.TextAlign(s.End))
 				})
-				ui.Slider(a.Gain, -24, 24).Label("增益，0 dB 为原始音量").Style(s.Grow(1))
-				ui.Text(func() string { return formatGain(a.Gain.Get()) }).Style(s.FontSize(11), muted, s.Width(48), s.TextAlign(s.End))
-			})
+			}
 
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true), s.Padding(20, 0, 0)).Children(func() {
 				ui.Button("设备列表").Style(quietButton).OnClick(a.Home)
@@ -639,7 +641,7 @@ func (a *App) audioLevel(isSender bool) {
 			ui.Text(label).Style(s.FontSize(10), muted)
 			ui.Spacer()
 			ui.Dynamic(func() {
-				if a.Muted.Get() {
+				if !isSender && a.Muted.Get() {
 					ui.Text("已静音").Style(s.FontSize(10), muted)
 				} else {
 					ui.Text("实时").Style(s.FontSize(10), muted)
@@ -647,7 +649,7 @@ func (a *App) audioLevel(isSender bool) {
 			})
 		})
 		ui.Dynamic(func() {
-			mutedNow := a.Muted.Get()
+			mutedNow := !isSender && a.Muted.Get()
 			levels := a.LiveLevels.Get()
 			ui.Row().Style(s.Width(s.Fill), s.Height(44), s.Gap(3), s.Align(s.Center)).Children(func() {
 				for _, lvl := range levels {
