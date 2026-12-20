@@ -89,8 +89,8 @@ func (a *App) bindSettingWatchers() {
 
 func (a *App) appHeader() {
 	ui.Row().Style(appHeaderStyle).Children(func() {
-		ui.Row().Style(s.Gap(8)).Children(func() {
-			ui.Box().Style(s.TextColor(action)).Children(func() { icon(micIcon, 18) })
+		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+			brandMark(22)
 			ui.Text("MicLink").Style(s.FontSize(14), s.FontWeight(s.Bold), s.LetterSpacing(-0.2))
 		})
 		ui.Spacer()

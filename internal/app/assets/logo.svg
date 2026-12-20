@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">MicLink logo symbol</title>
+  <g id="symbol" transform="rotate(-45 128 128)">
+    <path id="link-ring" fill="#173F5F" d="M96 78 H56 A50 50 0 0 0 56 178 H106 A50 50 0 0 0 156 128 H134 A28 28 0 0 1 106 156 H56 A28 28 0 0 1 56 100 H96 Z"/>
+    <path id="mic-head" fill="#C94B36" fill-rule="evenodd" d="M100 128 A50 50 0 0 1 150 78 H200 A50 50 0 0 1 200 178 H160 V156 H168 V100 H150 A28 28 0 0 0 122 128 Z M194.75 102 A4.75 4.75 0 0 0 190 106.75 V149.25 A4.75 4.75 0 0 0 194.75 154 H194.75 A4.75 4.75 0 0 0 199.5 149.25 V106.75 A4.75 4.75 0 0 0 194.75 102 Z M214.75 109 A4.75 4.75 0 0 0 210 113.75 V142.25 A4.75 4.75 0 0 0 214.75 147 H214.75 A4.75 4.75 0 0 0 219.5 142.25 V113.75 A4.75 4.75 0 0 0 214.75 109 Z"/>
+  </g>
+</svg>

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MicLink · 双设备完整交互原型</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Crect width='256' height='256' rx='56' fill='%23173F5F'/%3E%3Cg transform='translate(41 41) scale(0.68) rotate(-45 128 128)'%3E%3Cpath fill='%23F8FBFC' d='M93 77 H56 A51 51 0 0 0 56 179 H106 A51 51 0 0 0 157 128 H133 A27 27 0 0 1 106 155 H56 A27 27 0 0 1 56 101 H93 Z'/%3E%3Cpath fill='%23E25C45' fill-rule='evenodd' d='M99 128 A51 51 0 0 1 150 77 H200 A51 51 0 0 1 200 179 H163 V155 H170 V101 H150 A27 27 0 0 0 123 128 Z M205 104 A7 7 0 0 0 198 111 V145 A7 7 0 0 0 205 152 A7 7 0 0 0 212 145 V111 A7 7 0 0 0 205 104 Z'/%3E%3C/g%3E%3C/svg%3E">
   <style>
     :root {
       color-scheme: light;
@@ -558,11 +559,16 @@
       document.querySelectorAll('[data-duration]').forEach(node => { node.textContent = formatDuration(state.session.elapsed); });
       document.querySelectorAll('[data-total]').forEach(node => { node.textContent = formatData(total); });
     }
+    function brandLogo(size, onDark = false) {
+      const linkColor = onDark ? '#F8FBFC' : '#173F5F';
+      const micColor = onDark ? '#E25C45' : '#C94B36';
+      return `<svg width="${size}" height="${size}" viewBox="0 0 256 256" aria-hidden="true"><g transform="rotate(-45 128 128)"><path fill="${linkColor}" d="M96 78 H56 A50 50 0 0 0 56 178 H106 A50 50 0 0 0 156 128 H134 A28 28 0 0 1 106 156 H56 A28 28 0 0 1 56 100 H96 Z"/><path fill="${micColor}" fill-rule="evenodd" d="M100 128 A50 50 0 0 1 150 78 H200 A50 50 0 0 1 200 178 H160 V156 H168 V100 H150 A28 28 0 0 0 122 128 Z M194.75 102 A4.75 4.75 0 0 0 190 106.75 V149.25 A4.75 4.75 0 0 0 194.75 154 H194.75 A4.75 4.75 0 0 0 199.5 149.25 V106.75 A4.75 4.75 0 0 0 194.75 102 Z M214.75 109 A4.75 4.75 0 0 0 210 113.75 V142.25 A4.75 4.75 0 0 0 214.75 147 H214.75 A4.75 4.75 0 0 0 219.5 142.25 V113.75 A4.75 4.75 0 0 0 214.75 109 Z"/></g></svg>`;
+    }
     function header() {
       const step = ['connected', 'interrupted'].includes(state.phase) ? 3 : ['pending', 'connecting', 'result'].includes(state.phase) ? 2 : 1;
       const steps = ['选择设备', '对端授权', '实时音频'];
       return `<header class="preview-header">
-        <div class="preview-brand"><span class="brand-mark">${icon('mic', 21)}</span><div><strong>MicLink</strong><small>双设备完整交互原型</small></div></div>
+        <div class="preview-brand"><span class="brand-mark">${brandLogo(24, true)}</span><div><strong>MicLink</strong><small>双设备完整交互原型</small></div></div>
         <ol class="flow-steps" aria-label="连接流程">${steps.map((label, index) => `<li class="${step === index + 1 ? 'active' : step > index + 1 ? 'done' : ''}"><b>${index + 1}</b>${label}</li>`).join('')}</ol>
         <div class="preview-actions">
           <button class="preview-button" data-action="toggle-menu" aria-expanded="${state.menu}">${icon('more', 16)} 演示异常</button>
@@ -578,7 +584,7 @@
     function appHeader(id) {
       const device = state.devices[id];
       const canSettings = !(state.phase === 'pending' && state.responder === id);
-      return `<div class="app-header"><div class="app-brand">${icon('mic', 18)} MicLink</div><span class="local-label">${esc(device.name)} · ${device.os}</span>${canSettings ? `<button class="icon-button" data-action="settings" data-device="${id}" aria-label="${esc(device.name)} 设置">${icon('settings', 18)}</button>` : ''}</div>`;
+      return `<div class="app-header"><div class="app-brand">${brandLogo(22, false)} MicLink</div><span class="local-label">${esc(device.name)} · ${device.os}</span>${canSettings ? `<button class="icon-button" data-action="settings" data-device="${id}" aria-label="${esc(device.name)} 设置">${icon('settings', 18)}</button>` : ''}</div>`;
     }
     function deviceRow(device, owner) {
       return `<button class="device-row" data-action="open-device" data-device="${owner}" data-peer="${device.id}" ${device.online ? '' : 'disabled'} aria-label="${esc(device.name)}，${device.online ? '在线' : '离线'}">

@@ -47,6 +47,7 @@ func main() {
 	})
 
 	mygo.App.WhenReady(func() {
+		_ = mygo.App.Dock.SetIcon(app.AppIconPNG)
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:     "MicLink",
 			Width:     480,
@@ -56,6 +57,7 @@ func main() {
 			StateKey:  "miclink-ui-compact",
 			Content:   ui.View(application.View),
 		})
+		_ = win.SetIcon(app.AppIconPNG)
 		application.Window = win
 		win.OnClosed(func() {
 			_ = application.Close()

@@ -1,9 +1,20 @@
 package app
 
 import (
+	_ "embed"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+//go:embed assets/logo.svg
+var logoSVGBytes []byte
+
+// AppIconPNG is the 512x512 rounded-square MicLink application icon used for
+// the macOS Dock and Windows/Linux window & taskbar icons at runtime.
+//
+//go:embed assets/app-icon.png
+var AppIconPNG []byte
 
 func lucide(shapes string) *ui.SVG {
 	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` + shapes + `</svg>`))
@@ -11,7 +22,7 @@ func lucide(shapes string) *ui.SVG {
 
 var (
 	micIcon        = lucide(`<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>`)
-	logoIcon       = micIcon
+	logoIcon       = ui.MustParseSVG(logoSVGBytes)
 	settingsIcon   = lucide(`<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>`)
 	monitorIcon    = lucide(`<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>`)
 	laptopIcon     = lucide(`<path d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z"/><path d="M20.054 15.987H3.946"/>`)
@@ -35,4 +46,8 @@ var (
 
 func icon(image *ui.SVG, size float32) ui.Element {
 	return ui.Icon(image).Style(s.Width(size), s.Height(size), s.NoShrink(true))
+}
+
+func brandMark(size float32) ui.Element {
+	return ui.Image(logoIcon).Style(s.Width(size), s.Height(size), s.NoShrink(true))
 }
