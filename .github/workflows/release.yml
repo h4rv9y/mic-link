@@ -106,17 +106,20 @@ jobs:
       - name: Build macOS Universal app & DMG
         run: go tool mygo build -platform darwin/universal -version "${{ needs.prepare.outputs.version }}"
 
-      - name: Verify macOS build output
+      - name: Verify and rename macOS artifact
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          ls -la build/darwin-universal/
           file build/darwin-universal/MicLink.app/Contents/MacOS/MicLink
-          test -f "build/darwin-universal/miclink-${{ needs.prepare.outputs.version }}.dmg"
+          mv "build/darwin-universal/miclink-${VERSION}.dmg" \
+             "build/darwin-universal/miclink-${VERSION}-macos-universal.dmg"
+          ls -la build/darwin-universal/
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v7
         with:
           name: macos-universal
-          path: build/darwin-universal/*.dmg
+          path: build/darwin-universal/miclink-*-macos-universal.dmg
           if-no-files-found: error
 
   build-windows:
@@ -169,15 +172,18 @@ jobs:
         run: |
           go tool mygo build -platform windows/amd64 -version "${{ needs.prepare.outputs.version }}"
 
-      - name: Package Windows portable ZIP
+      - name: Rename installer and package Windows portable ZIP
         shell: pwsh
         run: |
           $version = "${{ needs.prepare.outputs.version }}"
           $outDir = "build/windows-amd64"
-          $installer = Join-Path $outDir "miclink-setup-$version-amd64.exe"
+          $rawInstaller = Join-Path $outDir "miclink-setup-$version-amd64.exe"
+          $installer = Join-Path $outDir "miclink-$version-windows-amd64-setup.exe"
           $exe = Join-Path $outDir "MicLink.exe"
-          if (-not (Test-Path $installer)) { throw "Missing Windows installer: $installer" }
+          if (-not (Test-Path $rawInstaller)) { throw "Missing Windows installer: $rawInstaller" }
           if (-not (Test-Path $exe)) { throw "Missing Windows executable: $exe" }
+
+          Move-Item -Force $rawInstaller $installer
 
           $stage = Join-Path $env:RUNNER_TEMP "miclink-windows-portable"
           Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
@@ -195,7 +201,7 @@ jobs:
         with:
           name: windows-amd64
           path: |
-            build/windows-amd64/miclink-setup-*.exe
+            build/windows-amd64/miclink-*-windows-amd64-setup.exe
             build/windows-amd64/miclink-*-windows-amd64-portable.zip
           if-no-files-found: error
 
@@ -216,7 +222,7 @@ jobs:
         working-directory: release-assets
         run: |
           ls -lh
-          sha256sum * > SHA256SUMS.txt
+          LC_ALL=C sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create or update GitHub Release
