@@ -12,6 +12,10 @@
   <a href="README.md">English</a> · <strong>简体中文</strong>
 </p>
 
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg" /></a>
+</p>
+
 ---
 
 **MicLink** 是一款使用 Go 构建的跨平台原生桌面应用，可将同一局域网内的任意 Windows 或 macOS 电脑变成另一台电脑的无线麦克风。接收端可以将远端麦克风路由到虚拟声卡（macOS 使用 **BlackHole**，Windows 使用 **VB-CABLE**），供 Zoom、Discord、OBS、语音输入法等第三方应用直接作为系统麦克风使用；也可以直接通过本机扬声器或耳机实时试听。
@@ -142,6 +146,7 @@ Session Manager (internal/session)
 │   └── transport/        # TCP 控制服务端/客户端与 UDP 收发传输层
 ├── resources/            # 应用图标资源
 ├── licenses/             # 第三方开源许可说明
+├── LICENSE               # 项目 MIT 开源协议
 └── DESIGN.md             # 详细技术与实现设计文档
 ```
 
@@ -161,3 +166,7 @@ MicLink 面向**可信局域网**场景设计：
 - [zeroconf](https://github.com/grandcat/zeroconf) — 纯 Go 实现的 mDNS / DNS-SD 服务发现库
 - [Lucide Icons](https://github.com/lucide-icons/lucide) — 界面图标集（许可见 [licenses/Lucide.txt](licenses/Lucide.txt)）
 - [BlackHole](https://github.com/ExistentialAudio/BlackHole) & [VB-CABLE](https://vb-audio.com/Cable/) — 虚拟环回声卡驱动
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源发布。第三方图标许可声明见 [licenses/Lucide.txt](licenses/Lucide.txt)。

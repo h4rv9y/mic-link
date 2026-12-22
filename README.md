@@ -12,6 +12,10 @@
   <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg" /></a>
+</p>
+
 ---
 
 **MicLink** is a native desktop application built with Go that turns any Windows or macOS computer on your LAN into a wireless microphone for another computer. Route a remote microphone into a virtual audio device (**BlackHole** on macOS / **VB-CABLE** on Windows) so apps like Zoom, Discord, OBS, or voice dictation tools can use it as a standard input—or monitor it directly through your speakers or headphones.
@@ -142,6 +146,7 @@ Session Manager (internal/session)
 │   └── transport/        # TCP control listener/client & UDP sender/receiver
 ├── resources/            # App icon assets
 ├── licenses/             # Third-party license notices
+├── LICENSE               # Project MIT license
 └── DESIGN.md             # Technical design document (Chinese)
 ```
 
@@ -161,3 +166,7 @@ MicLink is designed for **trusted local networks**:
 - [zeroconf](https://github.com/grandcat/zeroconf) — Pure-Go mDNS / DNS-SD discovery
 - [Lucide Icons](https://github.com/lucide-icons/lucide) — UI iconography (see [licenses/Lucide.txt](licenses/Lucide.txt))
 - [BlackHole](https://github.com/ExistentialAudio/BlackHole) & [VB-CABLE](https://vb-audio.com/Cable/) — Virtual loopback audio drivers
+
+## License
+
+This project is licensed under the [MIT License](LICENSE). Third-party icon notices are included in [licenses/Lucide.txt](licenses/Lucide.txt).
