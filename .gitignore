@@ -5,7 +5,9 @@
 .codex/
 .impeccable/
 
-# Go build outputs
+# Go and MyGo build outputs
+/build/
+/.mygo/
 /MicLink.exe
 /miclink
 /miclink.exe

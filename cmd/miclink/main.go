@@ -8,11 +8,16 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/h4rv9y/mic-link/internal/app"
+	"github.com/h4rv9y/mic-link/internal/protocol"
 )
 
 func main() {
 	mygo.App.SetName("MicLink")
-	mygo.App.SetVersion("1.0.0")
+	if v := mygo.App.Version(); v != "" {
+		protocol.AppVersion = v
+	} else {
+		mygo.App.SetVersion(protocol.AppVersion)
+	}
 
 	if os.Getenv("MICLINK_ALLOW_MULTI") != "1" {
 		if !mygo.App.RequestSingleInstanceLock() {

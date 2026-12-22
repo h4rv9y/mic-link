@@ -8,9 +8,12 @@ import (
 	"time"
 )
 
+// AppVersion reports the running application version in mDNS and control messages.
+// Packaged builds override this at startup from MyGo bundle metadata.
+var AppVersion = "1.0.0"
+
 const (
 	ProtocolVersion = 1
-	AppVersion      = "1.0.0"
 
 	DefaultControlPort = 5001
 	DefaultAudioPort   = 5000

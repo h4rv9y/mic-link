@@ -1,0 +1,248 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0). Leave empty for a dry-run build without creating a release."
+        required: false
+        default: ""
+      draft:
+        description: "Create the GitHub Release as a draft"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare release metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      should_release: ${{ steps.meta.outputs.should_release }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      draft: ${{ steps.meta.outputs.draft }}
+    steps:
+      - name: Resolve version and release mode
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="$REF_NAME"
+            SHOULD_RELEASE="true"
+            DRAFT="false"
+          else
+            TAG="$(printf '%s' "$INPUT_TAG" | xargs)"
+            if [ -n "$TAG" ]; then
+              SHOULD_RELEASE="true"
+              DRAFT="${INPUT_DRAFT:-false}"
+            else
+              TAG="v0.0.0-dev"
+              SHOULD_RELEASE="false"
+              DRAFT="false"
+            fi
+          fi
+
+          if [ "$SHOULD_RELEASE" = "true" ]; then
+            case "$TAG" in
+              v[0-9]*) ;;
+              *)
+                echo "::error::Release tag '$TAG' must start with 'v' followed by a version number (e.g. v1.0.0)."
+                exit 1
+                ;;
+            esac
+          fi
+
+          VERSION="${TAG#v}"
+          PRERELEASE="false"
+          case "$VERSION" in
+            *-*) PRERELEASE="true" ;;
+          esac
+
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "should_release=$SHOULD_RELEASE"
+            echo "prerelease=$PRERELEASE"
+            echo "draft=$DRAFT"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Tag: $TAG | Version: $VERSION | Release: $SHOULD_RELEASE | Prerelease: $PRERELEASE | Draft: $DRAFT"
+
+  build-macos:
+    name: Build macOS (Universal)
+    needs: prepare
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Run tests
+        run: go test ./...
+
+      - name: Build macOS Universal app & DMG
+        run: go tool mygo build -platform darwin/universal -version "${{ needs.prepare.outputs.version }}"
+
+      - name: Verify macOS build output
+        run: |
+          ls -la build/darwin-universal/
+          file build/darwin-universal/MicLink.app/Contents/MacOS/MicLink
+          test -f "build/darwin-universal/miclink-${{ needs.prepare.outputs.version }}.dmg"
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-universal
+          path: build/darwin-universal/*.dmg
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows (amd64)
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Set up MinGW-w64 (GCC for CGo)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-gcc
+
+      - name: Configure MinGW-w64 toolchain
+        shell: pwsh
+        run: |
+          $mingwBin = "C:\msys64\mingw64\bin"
+          if (-not (Test-Path "$mingwBin\gcc.exe")) {
+            throw "MinGW-w64 gcc.exe not found at $mingwBin"
+          }
+          $mingwBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "CC=$mingwBin\gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CGO_ENABLED=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Cache NSIS
+        uses: actions/cache@v6
+        with:
+          path: ~\AppData\Local\mygo\nsis-*
+          key: nsis-${{ hashFiles('go.sum') }}
+
+      - name: Verify GCC & run tests
+        shell: pwsh
+        run: |
+          gcc --version
+          go test ./...
+
+      - name: Build Windows app & installer
+        shell: pwsh
+        run: |
+          go tool mygo build -platform windows/amd64 -version "${{ needs.prepare.outputs.version }}"
+
+      - name: Package Windows portable ZIP
+        shell: pwsh
+        run: |
+          $version = "${{ needs.prepare.outputs.version }}"
+          $outDir = "build/windows-amd64"
+          $installer = Join-Path $outDir "miclink-setup-$version-amd64.exe"
+          $exe = Join-Path $outDir "MicLink.exe"
+          if (-not (Test-Path $installer)) { throw "Missing Windows installer: $installer" }
+          if (-not (Test-Path $exe)) { throw "Missing Windows executable: $exe" }
+
+          $stage = Join-Path $env:RUNNER_TEMP "miclink-windows-portable"
+          Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item $exe -Destination $stage
+          Copy-Item "LICENSE" -Destination $stage
+          Copy-Item "licenses" -Destination $stage -Recurse
+
+          $zipPath = Join-Path $outDir "miclink-$version-windows-amd64-portable.zip"
+          Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -Force
+          Get-ChildItem $outDir
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-amd64
+          path: |
+            build/windows-amd64/miclink-setup-*.exe
+            build/windows-amd64/miclink-*-windows-amd64-portable.zip
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs: [prepare, build-macos, build-windows]
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        working-directory: release-assets
+        run: |
+          ls -lh
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          DRAFT: ${{ needs.prepare.outputs.draft }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; uploading/replacing assets..."
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            ARGS=(
+              "$TAG"
+              release-assets/*
+              --title "MicLink $TAG"
+              --generate-notes
+              --target "$TARGET_SHA"
+            )
+            if [ "$PRERELEASE" = "true" ]; then
+              ARGS+=(--prerelease)
+            fi
+            if [ "$DRAFT" = "true" ]; then
+              ARGS+=(--draft)
+            fi
+            gh release create "${ARGS[@]}"
+          fi

@@ -1,0 +1,24 @@
+{
+  "name": "MicLink",
+  "slug": "miclink",
+  "identifier": "com.h4rv9y.miclink",
+  "version": "1.0.0",
+  "copyright": "Copyright © 2026 h4rv9y",
+  "publisher": "h4rv9y",
+  "license": "MIT",
+  "icon": "resources/icon.png",
+  "main": "./cmd/miclink",
+  "out": "build",
+  "macos": {
+    "minimumSystemVersion": "13.0",
+    "dmgTitle": "MicLink",
+    "infoPlist": {
+      "LSApplicationCategoryType": "public.app-category.utilities",
+      "NSMicrophoneUsageDescription": "MicLink needs access to your microphone to share audio with authorized devices on your local network.",
+      "NSLocalNetworkUsageDescription": "MicLink uses your local network to discover nearby MicLink devices and stream audio with low latency.",
+      "NSBonjourServices": [
+        "_miclink._tcp"
+      ]
+    }
+  }
+}
