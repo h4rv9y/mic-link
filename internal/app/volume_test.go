@@ -138,6 +138,7 @@ func newTestAppAndPeer(t *testing.T) (*App, *session.Manager, func()) {
 		DisplayName:          ui.NewSignal("Receiver"),
 		InputDevice:          ui.NewSignal("Test Mic"),
 		AutoReconnect:        ui.NewSignal(true),
+		AutoAcceptLAN:        ui.NewSignal(false),
 		DiscoveryEnabled:     ui.NewSignal(false),
 		Gain:                 ui.NewSignal(0.0),
 		Muted:                ui.NewSignal(false),

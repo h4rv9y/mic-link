@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"math"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -481,6 +483,293 @@ func TestGainAndMuteInboundOnly(t *testing.T) {
 	if snap.Outbound == nil || snap.Outbound.GainDB != 0 || snap.Outbound.Muted {
 		t.Fatalf("expected outbound gain=0 muted=false, got %+v", snap.Outbound)
 	}
+}
+
+func TestAutoAcceptLANDefaultOffAndResetsOnRestart(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "restart.json")
+	store, err := config.NewStore(storePath)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	ctrlPort := int(nextTestPort.Add(2))
+	cfg := config.Default()
+	cfg.DisplayName = "Restart-Host"
+	cfg.ControlPort = ctrlPort
+	cfg.AudioPort = ctrlPort + 1
+	cfg.DiscoveryEnabled = false
+	if err := store.Save(cfg); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	mgr1, err := NewManager(Options{
+		Store:            store,
+		Engine:           newFakeAudioEngine(true),
+		DisableDiscovery: true,
+	})
+	if err != nil {
+		t.Fatalf("NewManager(1): %v", err)
+	}
+	if mgr1.AutoAcceptLAN() || mgr1.Snapshot().AutoAcceptLAN {
+		t.Fatalf("expected AutoAcceptLAN to default to false")
+	}
+
+	mgr1.SetAutoAcceptLAN(true)
+	if !mgr1.AutoAcceptLAN() || !mgr1.Snapshot().AutoAcceptLAN {
+		t.Fatalf("expected AutoAcceptLAN to be true after SetAutoAcceptLAN(true)")
+	}
+	_ = mgr1.Close()
+
+	// Verify config.json never persists the auto-accept flag.
+	raw, err := os.ReadFile(storePath)
+	if err != nil {
+		t.Fatalf("ReadFile(%s): %v", storePath, err)
+	}
+	if strings.Contains(strings.ToLower(string(raw)), "auto_accept") || strings.Contains(strings.ToLower(string(raw)), "autoaccept") {
+		t.Fatalf("config.json must not persist auto-accept setting, got:\n%s", string(raw))
+	}
+
+	// Simulate app restart with the same store.
+	mgr2, err := NewManager(Options{
+		Store:            store,
+		Engine:           newFakeAudioEngine(true),
+		DisableDiscovery: true,
+	})
+	if err != nil {
+		t.Fatalf("NewManager(2): %v", err)
+	}
+	defer mgr2.Close()
+
+	if mgr2.AutoAcceptLAN() || mgr2.Snapshot().AutoAcceptLAN {
+		t.Fatalf("expected AutoAcceptLAN to reset to false on restart")
+	}
+}
+
+func newCustomTestPeer(t *testing.T, name string, eng *fakeAudioEngine, configure func(*Options)) *Manager {
+	t.Helper()
+	store, err := config.NewStore(filepath.Join(t.TempDir(), name+".json"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	ctrlPort := int(nextTestPort.Add(2))
+	cfg := config.Default()
+	cfg.DisplayName = name
+	cfg.ControlPort = ctrlPort
+	cfg.AudioPort = ctrlPort + 1
+	cfg.DiscoveryEnabled = false
+	if err := store.Save(cfg); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	opts := Options{
+		Store:            store,
+		Engine:           eng,
+		DisableDiscovery: true,
+	}
+	if configure != nil {
+		configure(&opts)
+	}
+	mgr, err := NewManager(opts)
+	if err != nil {
+		t.Fatalf("NewManager(%s): %v", name, err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+	return mgr
+}
+
+func TestAutoAcceptLANSameSubnetSkipsPrompt(t *testing.T) {
+	t.Run("responder_as_sender", func(t *testing.T) {
+		var authCalls atomic.Int32
+		var autoCalls atomic.Int32
+		var lastAutoDir atomic.Value
+		engA := newFakeAudioEngine(true)
+		engB := newFakeAudioEngine(true)
+
+		mgrA := newCustomTestPeer(t, "Mac-Receiver", engA, nil)
+		mgrB := newCustomTestPeer(t, "Win-Sender", engB, func(o *Options) {
+			o.OnIncomingAuth = func(PendingAuth) { authCalls.Add(1) }
+			o.OnAutoAccepted = func(ev AutoAcceptEvent) {
+				autoCalls.Add(1)
+				lastAutoDir.Store(ev.Direction)
+			}
+		})
+		mgrB.SetAutoAcceptLAN(true)
+
+		peerB, err := mgrA.ProbeManualIP(context.Background(), "127.0.0.1:"+itoa(mgrB.Snapshot().ControlPort))
+		if err != nil {
+			t.Fatalf("ProbeManualIP: %v", err)
+		}
+		if err := mgrA.StartSession(peerB, DirectionInbound, protocol.ReceiveModeVirtual); err != nil {
+			t.Fatalf("StartSession: %v", err)
+		}
+
+		waitUntil(t, 3*time.Second, "auto-accepted inbound connected", func() bool {
+			sA := mgrA.Snapshot().Inbound
+			sB := mgrB.Snapshot().Outbound
+			return sA != nil && sA.State == StateConnected && sB != nil && sB.State == StateConnected
+		})
+		waitUntil(t, 3*time.Second, "audio flows to receiver", func() bool {
+			return engA.playedNonZeroCnt.Load() > 0
+		})
+
+		if authCalls.Load() != 0 {
+			t.Fatalf("expected OnIncomingAuth not to be called, got %d", authCalls.Load())
+		}
+		if autoCalls.Load() != 1 {
+			t.Fatalf("expected OnAutoAccepted called once, got %d", autoCalls.Load())
+		}
+		if dir, _ := lastAutoDir.Load().(string); dir != DirectionOutbound {
+			t.Fatalf("expected AutoAcceptEvent.Direction=%q, got %q", DirectionOutbound, dir)
+		}
+		if !mgrB.Snapshot().Outbound.AutoAccepted {
+			t.Fatalf("expected responder outbound session AutoAccepted=true")
+		}
+		if mgrA.Snapshot().Inbound.AutoAccepted {
+			t.Fatalf("expected initiator inbound session AutoAccepted=false")
+		}
+
+		mgrA.StopSession(DirectionInbound)
+	})
+
+	t.Run("responder_as_receiver", func(t *testing.T) {
+		var authCalls atomic.Int32
+		var autoCalls atomic.Int32
+		var lastAutoDir atomic.Value
+		engA := newFakeAudioEngine(true)
+		engB := newFakeAudioEngine(true)
+
+		mgrA := newCustomTestPeer(t, "Win-Sender", engA, nil)
+		mgrB := newCustomTestPeer(t, "Mac-Receiver", engB, func(o *Options) {
+			o.OnIncomingAuth = func(PendingAuth) { authCalls.Add(1) }
+			o.OnAutoAccepted = func(ev AutoAcceptEvent) {
+				autoCalls.Add(1)
+				lastAutoDir.Store(ev.Direction)
+			}
+		})
+		mgrB.SetAutoAcceptLAN(true)
+
+		peerB, err := mgrA.ProbeManualIP(context.Background(), "127.0.0.1:"+itoa(mgrB.Snapshot().ControlPort))
+		if err != nil {
+			t.Fatalf("ProbeManualIP: %v", err)
+		}
+		if err := mgrA.StartSession(peerB, DirectionOutbound, protocol.ReceiveModeSpeakers); err != nil {
+			t.Fatalf("StartSession: %v", err)
+		}
+
+		waitUntil(t, 3*time.Second, "auto-accepted outbound connected", func() bool {
+			sA := mgrA.Snapshot().Outbound
+			sB := mgrB.Snapshot().Inbound
+			return sA != nil && sA.State == StateConnected && sB != nil && sB.State == StateConnected
+		})
+		waitUntil(t, 3*time.Second, "audio flows to receiver", func() bool {
+			return engB.playedNonZeroCnt.Load() > 0
+		})
+
+		if authCalls.Load() != 0 {
+			t.Fatalf("expected OnIncomingAuth not to be called, got %d", authCalls.Load())
+		}
+		if autoCalls.Load() != 1 {
+			t.Fatalf("expected OnAutoAccepted called once, got %d", autoCalls.Load())
+		}
+		if dir, _ := lastAutoDir.Load().(string); dir != DirectionInbound {
+			t.Fatalf("expected AutoAcceptEvent.Direction=%q, got %q", DirectionInbound, dir)
+		}
+		if !mgrB.Snapshot().Inbound.AutoAccepted {
+			t.Fatalf("expected responder inbound session AutoAccepted=true")
+		}
+
+		mgrA.StopSession(DirectionOutbound)
+	})
+}
+
+func TestAutoAcceptLANNonLANStillRequiresManualAuth(t *testing.T) {
+	var authCalls atomic.Int32
+	var autoCalls atomic.Int32
+	engA := newFakeAudioEngine(true)
+	engB := newFakeAudioEngine(true)
+
+	mgrA := newCustomTestPeer(t, "Remote-Peer", engA, nil)
+	mgrB := newCustomTestPeer(t, "Local-Host", engB, func(o *Options) {
+		o.IsSameLAN = func(string) bool { return false }
+		o.OnIncomingAuth = func(PendingAuth) { authCalls.Add(1) }
+		o.OnAutoAccepted = func(AutoAcceptEvent) { autoCalls.Add(1) }
+	})
+	mgrB.SetAutoAcceptLAN(true)
+
+	peerB, err := mgrA.ProbeManualIP(context.Background(), "127.0.0.1:"+itoa(mgrB.Snapshot().ControlPort))
+	if err != nil {
+		t.Fatalf("ProbeManualIP: %v", err)
+	}
+	if err := mgrA.StartSession(peerB, DirectionInbound, protocol.ReceiveModeSpeakers); err != nil {
+		t.Fatalf("StartSession: %v", err)
+	}
+
+	waitUntil(t, 3*time.Second, "non-LAN request triggers manual auth", func() bool {
+		return mgrB.Snapshot().PendingAuth != nil
+	})
+	pa := mgrB.Snapshot().PendingAuth
+	if pa.IsSameLAN {
+		t.Fatalf("expected PendingAuth.IsSameLAN=false")
+	}
+	if authCalls.Load() != 1 {
+		t.Fatalf("expected OnIncomingAuth called once, got %d", authCalls.Load())
+	}
+	if autoCalls.Load() != 0 {
+		t.Fatalf("expected OnAutoAccepted not to be called, got %d", autoCalls.Load())
+	}
+
+	mgrB.RespondToAuthorization(pa.RequestID, true)
+	waitUntil(t, 3*time.Second, "manual approval connects", func() bool {
+		sB := mgrB.Snapshot().Outbound
+		return sB != nil && sB.State == StateConnected
+	})
+	if mgrB.Snapshot().Outbound.AutoAccepted {
+		t.Fatalf("expected manually approved session AutoAccepted=false")
+	}
+
+	mgrA.StopSession(DirectionInbound)
+}
+
+func TestAutoAcceptLANBusyDoesNotPreemptActiveSession(t *testing.T) {
+	engA := newFakeAudioEngine(true)
+	engB := newFakeAudioEngine(true)
+	engC := newFakeAudioEngine(true)
+
+	mgrA := newCustomTestPeer(t, "Peer-A", engA, nil)
+	mgrB := newCustomTestPeer(t, "Peer-B", engB, nil)
+	mgrC := newCustomTestPeer(t, "Peer-C", engC, nil)
+	mgrB.SetAutoAcceptLAN(true)
+
+	peerBForA, err := mgrA.ProbeManualIP(context.Background(), "127.0.0.1:"+itoa(mgrB.Snapshot().ControlPort))
+	if err != nil {
+		t.Fatalf("ProbeManualIP A->B: %v", err)
+	}
+	peerBForC, err := mgrC.ProbeManualIP(context.Background(), "127.0.0.1:"+itoa(mgrB.Snapshot().ControlPort))
+	if err != nil {
+		t.Fatalf("ProbeManualIP C->B: %v", err)
+	}
+
+	if err := mgrA.StartSession(peerBForA, DirectionInbound, protocol.ReceiveModeSpeakers); err != nil {
+		t.Fatalf("StartSession A->B: %v", err)
+	}
+	waitUntil(t, 3*time.Second, "A<->B connected via auto-accept", func() bool {
+		sA := mgrA.Snapshot().Inbound
+		sB := mgrB.Snapshot().Outbound
+		return sA != nil && sA.State == StateConnected && sB != nil && sB.State == StateConnected
+	})
+
+	if err := mgrC.StartSession(peerBForC, DirectionInbound, protocol.ReceiveModeSpeakers); err != nil {
+		t.Fatalf("StartSession C->B: %v", err)
+	}
+	waitUntil(t, 3*time.Second, "C receives ResultBusy", func() bool {
+		r := mgrC.Snapshot().LastResult
+		return r != nil && r.Kind == ResultBusy
+	})
+
+	// Ensure A's session is still alive and unaffected.
+	if sB := mgrB.Snapshot().Outbound; sB == nil || sB.Peer.Name != "Peer-A" || sB.State != StateConnected {
+		t.Fatalf("expected active session with Peer-A to remain connected, got %+v", sB)
+	}
+
+	mgrA.StopSession(DirectionInbound)
 }
 
 func itoa(n int) string {

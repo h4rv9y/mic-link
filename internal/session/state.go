@@ -33,12 +33,23 @@ type PendingAuth struct {
 	Direction        string // local role: "out" (remote uses our mic) or "in" (remote shares mic to us)
 	ReceiveMode      string
 	Peer             discovery.Peer
+	IsSameLAN        bool
 	Source           string
 	SourceDetail     string
 	Output           string
 	OutputDetail     string
 	ExpiresAt        time.Time
 	RemainingSeconds int
+}
+
+// AutoAcceptEvent describes an incoming connection request that was accepted
+// automatically because AutoAcceptLAN was enabled and the peer is on the same LAN.
+type AutoAcceptEvent struct {
+	RequestID   string
+	SessionID   uint64
+	Direction   string
+	ReceiveMode string
+	Peer        discovery.Peer
 }
 
 // SessionSnapshot is an immutable UI-friendly view of one active or pending session.
@@ -68,6 +79,7 @@ type SessionSnapshot struct {
 	Muted               bool
 	Levels              [audio.MeterBarCount]float32
 	AutoReconnectActive bool
+	AutoAccepted        bool
 	StatusMessage       string
 	EchoWarning         bool
 }
@@ -97,6 +109,7 @@ type Snapshot struct {
 	ControlPort        int
 	AudioPort          int
 	Diagnostics        audio.Diagnostics
+	AutoAcceptLAN      bool
 	Inbound            *SessionSnapshot
 	Outbound           *SessionSnapshot
 	PendingAuth        *PendingAuth
