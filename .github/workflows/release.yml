@@ -134,16 +134,17 @@ jobs:
           go-version-file: go.mod
 
       - name: Set up MinGW-w64 (GCC for CGo)
+        id: msys2
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
-          install: mingw-w64-x86_64-gcc
+          install: mingw-w64-ucrt-x86_64-gcc
 
       - name: Configure MinGW-w64 toolchain
         shell: pwsh
         run: |
-          $mingwBin = "C:\msys64\mingw64\bin"
+          $mingwBin = Join-Path "${{ steps.msys2.outputs.msys2-location }}" "ucrt64\bin"
           if (-not (Test-Path "$mingwBin\gcc.exe")) {
             throw "MinGW-w64 gcc.exe not found at $mingwBin"
           }
