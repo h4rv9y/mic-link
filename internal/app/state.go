@@ -78,6 +78,7 @@ type Session struct {
 	Muted               bool
 	Levels              [audio.MeterBarCount]float32
 	AutoReconnectActive bool
+	AutoAccepted        bool
 	StatusMessage       string
 	EchoWarning         bool
 }
@@ -108,6 +109,7 @@ func sessionFromSnapshot(s *session.SessionSnapshot) *Session {
 		Muted:               s.Muted,
 		Levels:              s.Levels,
 		AutoReconnectActive: s.AutoReconnectActive,
+		AutoAccepted:        s.AutoAccepted,
 		StatusMessage:       s.StatusMessage,
 		EchoWarning:         s.EchoWarning,
 	}
@@ -134,6 +136,7 @@ func sessionStructEqual(a, b *Session) bool {
 		a.Output == b.Output &&
 		a.OutputDetail == b.OutputDetail &&
 		a.AutoReconnectActive == b.AutoReconnectActive &&
+		a.AutoAccepted == b.AutoAccepted &&
 		a.StatusMessage == b.StatusMessage &&
 		a.EchoWarning == b.EchoWarning
 }
@@ -149,6 +152,7 @@ func pendingAuthStructEqual(a, b *session.PendingAuth) bool {
 		a.SessionID == b.SessionID &&
 		a.Direction == b.Direction &&
 		a.ReceiveMode == b.ReceiveMode &&
+		a.IsSameLAN == b.IsSameLAN &&
 		a.Peer.Name == b.Peer.Name &&
 		a.Source == b.Source &&
 		a.Output == b.Output
@@ -223,6 +227,7 @@ type App struct {
 	DisplayName      *ui.Signal[string]
 	InputDevice      *ui.Signal[string]
 	AutoReconnect    *ui.Signal[bool]
+	AutoAcceptLAN    *ui.Signal[bool]
 	DiscoveryEnabled *ui.Signal[bool]
 	Gain             *ui.Signal[float64]
 	Muted            *ui.Signal[bool]
@@ -273,6 +278,7 @@ func New() (*App, error) {
 		DisplayName:          ui.NewSignal(""),
 		InputDevice:          ui.NewSignal(""),
 		AutoReconnect:        ui.NewSignal(true),
+		AutoAcceptLAN:        ui.NewSignal(false),
 		DiscoveryEnabled:     ui.NewSignal(true),
 		Gain:                 ui.NewSignal(0.0),
 		Muted:                ui.NewSignal(false),
@@ -281,6 +287,7 @@ func New() (*App, error) {
 	mgr, err := session.NewManager(session.Options{
 		OnSnapshot:     a.enqueueSnapshot,
 		OnIncomingAuth: a.handleIncomingAuthNotification,
+		OnAutoAccepted: a.handleAutoAcceptedNotification,
 		OnToast:        a.toastAsync,
 	})
 	if err != nil {
@@ -354,6 +361,23 @@ func (a *App) handleIncomingAuthNotification(auth session.PendingAuth) {
 	}
 }
 
+func (a *App) handleAutoAcceptedNotification(ev session.AutoAcceptEvent) {
+	if a.Window != nil && !a.Window.IsFocused() {
+		title := "已自动接受 " + ev.Peer.Name + " 使用本机麦克风"
+		body := "来源 " + ev.Peer.IP + "（同局域网）· 点击 MicLink 可查看或停止共享"
+		if ev.Direction == session.DirectionInbound {
+			title = "已自动接受 " + ev.Peer.Name + " 共享的麦克风"
+			body = "来源 " + ev.Peer.IP + "（同局域网）· 点击 MicLink 可查看或停止使用"
+		}
+		if n := mygo.NewNotification(mygo.NotificationOptions{
+			Title: title,
+			Body:  body,
+		}); n != nil {
+			n.Show()
+		}
+	}
+}
+
 func (a *App) applySnapshot(snap session.Snapshot) {
 	devices := make([]Device, 0, len(snap.Peers))
 	for _, p := range snap.Peers {
@@ -365,6 +389,7 @@ func (a *App) applySnapshot(snap session.Snapshot) {
 	a.ControlPort.Set(snap.ControlPort)
 	a.AudioPort.Set(snap.AudioPort)
 	a.Diagnostics.Set(snap.Diagnostics)
+	a.AutoAcceptLAN.Set(snap.AutoAcceptLAN)
 
 	inputOpts := make([]string, 0, len(snap.Diagnostics.PhysicalMics))
 	for _, d := range snap.Diagnostics.PhysicalMics {
@@ -557,6 +582,24 @@ func (a *App) UpdateAutoReconnect() {
 	}
 	v := a.AutoReconnect.Peek()
 	go a.Manager.SetAutoReconnect(v)
+}
+
+func (a *App) SetAutoAcceptLAN(enabled bool) {
+	a.AutoAcceptLAN.Set(enabled)
+	a.UpdateAutoAcceptLAN()
+}
+
+func (a *App) UpdateAutoAcceptLAN() {
+	if a.Manager == nil {
+		return
+	}
+	v := a.AutoAcceptLAN.Peek()
+	a.Manager.SetAutoAcceptLAN(v)
+	if v {
+		a.toast("已开启：将自动接受同局域网的连接请求")
+	} else {
+		a.toast("已关闭：收到连接请求时将需要手动确认")
+	}
 }
 
 // FocusedSession returns the currently focused active session (reactive via Get).

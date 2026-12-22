@@ -83,8 +83,21 @@ func (a *App) authorizationDialog() {
 			if auth == nil {
 				return
 			}
-			ui.Box().Style(s.Width(42), s.Height(42), s.Radius(999), s.Align(s.Center), s.Justify(s.Center), s.TextColor(action), s.BorderWidth(1), s.BorderColor(s.Hex("#B6C8D0"))).Children(func() {
-				icon(shieldIcon, 22)
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+				ui.Box().Style(s.Width(42), s.Height(42), s.NoShrink(true), s.Radius(999), s.Align(s.Center), s.Justify(s.Center), s.TextColor(action), s.BorderWidth(1), s.BorderColor(s.Hex("#B6C8D0"))).Children(func() {
+					icon(shieldIcon, 22)
+				})
+				if a.AutoAcceptLAN.Get() && !auth.IsSameLAN {
+					ui.Spacer()
+					ui.Row().Style(
+						s.Padding(4, 10), s.Radius(999),
+						s.Background(soft), s.BorderWidth(1), s.BorderColor(s.Hex("#B8CAD2")),
+						s.Gap(5), s.Align(s.Center),
+					).Children(func() {
+						ui.Box().Style(s.TextColor(s.Hex("#385F74"))).Children(func() { icon(shieldIcon, 12) })
+						ui.Text("非同局域网来源 · 仍需手动确认").Style(s.FontSize(11), bold, s.TextColor(s.Hex("#385F74")), oneLine)
+					})
+				}
 			})
 
 			// auth.Direction is THIS machine's role:

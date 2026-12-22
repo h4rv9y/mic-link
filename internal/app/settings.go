@@ -28,6 +28,19 @@ func (a *App) settingsPage() {
 			settingRow("网络恢复后自动重连", func() {
 				ui.Switch(a.AutoReconnect, "").Label("网络恢复后自动重连").OnChange(a.UpdateAutoReconnect)
 			})
+			ui.Row().Style(settingRowStyle, s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Hex("#D8E3E7"))).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+					ui.Text("自动接受同局域网请求").Style(s.FontSize(12))
+					ui.Dynamic(func() {
+						if a.AutoAcceptLAN.Get() {
+							ui.Text("已开启 · 同局域网设备可直接连接，非同局域网仍需确认").Style(s.FontSize(10), s.TextColor(infoText), s.LineHeight(1.4))
+						} else {
+							ui.Text("关闭 · 与首页开关实时同步，每次启动默认关闭").Style(s.FontSize(10), muted, s.LineHeight(1.4))
+						}
+					})
+				})
+				infoSwitch(a.AutoAcceptLAN, "自动接受同局域网请求", a.UpdateAutoAcceptLAN)
+			})
 			settingRow("音频 / 控制端口", func() {
 				ui.Text(func() string {
 					return formatPorts(a.AudioPort.Get(), a.ControlPort.Get())

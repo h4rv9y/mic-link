@@ -32,7 +32,9 @@ type Options struct {
 	DisableDiscovery bool // useful in unit tests
 	OnSnapshot       func(Snapshot)
 	OnIncomingAuth   func(PendingAuth)
+	OnAutoAccepted   func(AutoAcceptEvent)
 	OnToast          func(message string)
+	IsSameLAN        func(remoteIP string) bool
 }
 
 type liveSession struct {
@@ -60,6 +62,7 @@ type liveSession struct {
 	peerAutoReconn  bool
 	userStopped     bool
 	reconnectActive bool
+	autoAccepted    bool
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -167,10 +170,13 @@ type Manager struct {
 
 	onSnapshot     func(Snapshot)
 	onIncomingAuth func(PendingAuth)
+	onAutoAccepted func(AutoAcceptEvent)
 	onToast        func(string)
+	isSameLAN      func(remoteIP string) bool
 
 	mu               sync.Mutex
 	cfg              config.Config
+	autoAcceptLAN    bool // session-only; always resets to false on restart
 	diag             audio.Diagnostics
 	controlServer    *transport.ControlServer
 	controlListenErr string
@@ -209,6 +215,11 @@ func NewManager(opts Options) (*Manager, error) {
 		eng = audio.NewEngine()
 	}
 
+	isSameLAN := opts.IsSameLAN
+	if isSameLAN == nil {
+		isSameLAN = defaultIsSameLAN
+	}
+
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	m := &Manager{
 		store:            store,
@@ -217,7 +228,9 @@ func NewManager(opts Options) (*Manager, error) {
 		disableDiscovery: opts.DisableDiscovery,
 		onSnapshot:       opts.OnSnapshot,
 		onIncomingAuth:   opts.OnIncomingAuth,
+		onAutoAccepted:   opts.OnAutoAccepted,
 		onToast:          opts.OnToast,
+		isSameLAN:        isSameLAN,
 		cfg:              cfg,
 		rootCtx:          rootCtx,
 		rootCancel:       rootCancel,
@@ -440,6 +453,28 @@ func (m *Manager) SetAutoReconnect(enabled bool) {
 	m.mu.Unlock()
 
 	_ = m.store.Save(cfg)
+	m.emitSnapshot()
+}
+
+// AutoAcceptLAN reports whether incoming same-LAN requests are currently auto-accepted.
+func (m *Manager) AutoAcceptLAN() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.autoAcceptLAN
+}
+
+// SetAutoAcceptLAN enables or disables automatic acceptance of incoming same-LAN
+// requests for the current run. This setting is intentionally not persisted so
+// every app restart defaults to manual confirmation.
+func (m *Manager) SetAutoAcceptLAN(enabled bool) {
+	m.mu.Lock()
+	if m.autoAcceptLAN == enabled {
+		m.mu.Unlock()
+		return
+	}
+	m.autoAcceptLAN = enabled
+	m.mu.Unlock()
+
 	m.emitSnapshot()
 }
 
@@ -1055,6 +1090,9 @@ func (m *Manager) handleConnectRequest(conn *transport.ControlConn, req protocol
 		LastSeen:    time.Now(),
 	}
 
+	// Check LAN membership before locking m.mu so net.Interfaces never runs under the lock.
+	sameLAN := m.isSameLAN(peerIP)
+
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -1078,120 +1116,150 @@ func (m *Manager) handleConnectRequest(conn *transport.ControlConn, req protocol
 	tempSess := newLiveSession(peer, localDir, receiveMode, req.RequestID, req.SessionID, req.SessionToken, false)
 	m.populateRouteLabels(tempSess, cfg, diag, req.SourceDevice, "", "")
 
-	auth := &incomingAuth{
-		info: PendingAuth{
-			RequestID:        req.RequestID,
-			SessionID:        req.SessionID,
-			Direction:        localDir,
-			ReceiveMode:      receiveMode,
-			Peer:             peer,
-			Source:           tempSess.source,
-			SourceDetail:     tempSess.sourceDetail,
-			Output:           tempSess.output,
-			OutputDetail:     tempSess.outputDetail,
-			ExpiresAt:        time.Now().Add(protocol.AuthorizationTimeout),
-			RemainingSeconds: int(protocol.AuthorizationTimeout.Seconds()),
-		},
-		conn:       conn,
-		reqMsg:     req,
-		decisionCh: make(chan bool, 1),
-		canceledCh: make(chan struct{}),
-	}
-	m.pendingAuth = auth
-	onAuth := m.onIncomingAuth
-	m.mu.Unlock()
-
-	m.emitSnapshot()
-	if onAuth != nil {
-		onAuth(auth.info)
-	}
-
-	// Watch for remote cancel/disconnect while waiting for local user's decision.
-	watchDone := make(chan struct{})
-	go func() {
-		defer close(watchDone)
-		for {
-			msg, err := conn.Receive(500 * time.Millisecond)
-			if err != nil {
-				var ne net.Error
-				if errors.As(err, &ne) && ne.Timeout() {
-					select {
-					case <-auth.canceledCh:
-						return
-					default:
-						continue
-					}
-				}
-				// Remote closed connection while pending.
-				auth.decide(false)
-				return
-			}
-			if msg.Type == protocol.TypeStop {
-				auth.decide(false)
-				return
-			}
-		}
-	}()
-
-	timer := time.NewTimer(protocol.AuthorizationTimeout)
-	defer timer.Stop()
-
-	accepted := false
-	timedOut := false
-	select {
-	case accepted = <-auth.decisionCh:
-	case <-timer.C:
-		timedOut = true
-	case <-m.rootCtx.Done():
-		accepted = false
-	}
-
-	close(auth.canceledCh)
-	<-watchDone
-
-	m.mu.Lock()
-	if m.pendingAuth == auth {
-		m.pendingAuth = nil
-	}
-	if !accepted || timedOut || m.closed {
+	var sess *liveSession
+	if m.autoAcceptLAN && sameLAN {
+		sess = tempSess
+		sess.state = StateConnecting
+		sess.conn = conn
+		sess.peerAutoReconn = req.AutoReconnect
+		sess.autoAccepted = true
+		m.setSessionForDirectionLocked(localDir, sess)
+		m.lastResult = nil
+		onAuto := m.onAutoAccepted
 		m.mu.Unlock()
-		tempSess.cancel()
-		if !timedOut {
+
+		m.emitSnapshot()
+		if localDir == DirectionOutbound {
+			m.notifyToast("已自动接受 " + peer.Name + " 使用本机麦克风")
+		} else {
+			m.notifyToast("已自动接受 " + peer.Name + " 共享的麦克风")
+		}
+		if onAuto != nil {
+			onAuto(AutoAcceptEvent{
+				RequestID:   req.RequestID,
+				SessionID:   req.SessionID,
+				Direction:   localDir,
+				ReceiveMode: receiveMode,
+				Peer:        peer,
+			})
+		}
+	} else {
+		auth := &incomingAuth{
+			info: PendingAuth{
+				RequestID:        req.RequestID,
+				SessionID:        req.SessionID,
+				Direction:        localDir,
+				ReceiveMode:      receiveMode,
+				Peer:             peer,
+				IsSameLAN:        sameLAN,
+				Source:           tempSess.source,
+				SourceDetail:     tempSess.sourceDetail,
+				Output:           tempSess.output,
+				OutputDetail:     tempSess.outputDetail,
+				ExpiresAt:        time.Now().Add(protocol.AuthorizationTimeout),
+				RemainingSeconds: int(protocol.AuthorizationTimeout.Seconds()),
+			},
+			conn:       conn,
+			reqMsg:     req,
+			decisionCh: make(chan bool, 1),
+			canceledCh: make(chan struct{}),
+		}
+		m.pendingAuth = auth
+		onAuth := m.onIncomingAuth
+		m.mu.Unlock()
+
+		m.emitSnapshot()
+		if onAuth != nil {
+			onAuth(auth.info)
+		}
+
+		// Watch for remote cancel/disconnect while waiting for local user's decision.
+		watchDone := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			for {
+				msg, err := conn.Receive(500 * time.Millisecond)
+				if err != nil {
+					var ne net.Error
+					if errors.As(err, &ne) && ne.Timeout() {
+						select {
+						case <-auth.canceledCh:
+							return
+						default:
+							continue
+						}
+					}
+					// Remote closed connection while pending.
+					auth.decide(false)
+					return
+				}
+				if msg.Type == protocol.TypeStop {
+					auth.decide(false)
+					return
+				}
+			}
+		}()
+
+		timer := time.NewTimer(protocol.AuthorizationTimeout)
+		defer timer.Stop()
+
+		accepted := false
+		timedOut := false
+		select {
+		case accepted = <-auth.decisionCh:
+		case <-timer.C:
+			timedOut = true
+		case <-m.rootCtx.Done():
+			accepted = false
+		}
+
+		close(auth.canceledCh)
+		<-watchDone
+
+		m.mu.Lock()
+		if m.pendingAuth == auth {
+			m.pendingAuth = nil
+		}
+		if !accepted || timedOut || m.closed {
+			m.mu.Unlock()
+			tempSess.cancel()
+			if !timedOut {
+				_ = conn.Send(protocol.ControlMessage{
+					Type:      protocol.TypeConnectReject,
+					RequestID: req.RequestID,
+					SessionID: req.SessionID,
+				})
+			}
+			_ = conn.Close()
+			m.emitSnapshot()
+			return
+		}
+
+		// Double-check direction slot is still free before reserving.
+		if m.sessionForDirectionLocked(localDir) != nil {
+			m.mu.Unlock()
+			tempSess.cancel()
 			_ = conn.Send(protocol.ControlMessage{
-				Type:      protocol.TypeConnectReject,
+				Type:      protocol.TypeConnectBusy,
 				RequestID: req.RequestID,
 				SessionID: req.SessionID,
 			})
+			_ = conn.Close()
+			m.emitSnapshot()
+			return
 		}
-		_ = conn.Close()
-		m.emitSnapshot()
-		return
-	}
 
-	// Double-check direction slot is still free before reserving.
-	if m.sessionForDirectionLocked(localDir) != nil {
+		sess = tempSess
+		sess.state = StateConnecting
+		sess.conn = conn
+		sess.peerAutoReconn = req.AutoReconnect
+		m.setSessionForDirectionLocked(localDir, sess)
+		m.lastResult = nil
+		cfg = m.cfg
 		m.mu.Unlock()
-		tempSess.cancel()
-		_ = conn.Send(protocol.ControlMessage{
-			Type:      protocol.TypeConnectBusy,
-			RequestID: req.RequestID,
-			SessionID: req.SessionID,
-		})
-		_ = conn.Close()
+
 		m.emitSnapshot()
-		return
 	}
-
-	sess := tempSess
-	sess.state = StateConnecting
-	sess.conn = conn
-	sess.peerAutoReconn = req.AutoReconnect
-	m.setSessionForDirectionLocked(localDir, sess)
-	m.lastResult = nil
-	cfg = m.cfg
-	m.mu.Unlock()
-
-	m.emitSnapshot()
 
 	m.wg.Add(1)
 	defer m.wg.Done()
@@ -1978,6 +2046,7 @@ func (m *Manager) buildSnapshotLocked() Snapshot {
 		ControlPort:        m.cfg.ControlPort,
 		AudioPort:          m.cfg.AudioPort,
 		Diagnostics:        m.diag,
+		AutoAcceptLAN:      m.autoAcceptLAN,
 	}
 
 	bothActive := m.inbound != nil && m.outbound != nil
@@ -2025,6 +2094,7 @@ func buildSessionSnapshot(sess *liveSession, bothActive bool) *SessionSnapshot {
 		RateText:            "0.0 kB/s",
 		TotalText:           "0.0 kB",
 		AutoReconnectActive: sess.reconnectActive,
+		AutoAccepted:        sess.autoAccepted,
 		StatusMessage:       sess.statusMessage,
 		EchoWarning:         bothActive && sess.direction == DirectionInbound && sess.receiveMode == protocol.ReceiveModeSpeakers,
 	}

@@ -14,6 +14,7 @@ import (
 func (a *App) homePage() {
 	ui.Column().Style(viewStyle).Children(func() {
 		pageHeading("附近设备", "选择一台电脑，使用它的麦克风，或把本机麦克风分享给它。")
+		a.autoAcceptLANCard()
 		a.activeSessionsBanner()
 		ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Padding(18, 0, 0)).Children(func() {
 			ui.Dynamic(func() {
@@ -69,7 +70,65 @@ func (a *App) homePage() {
 				ui.Text("手动输入 IP")
 			})
 		})
-		privacyNote("对方同意后才会采集和传输声音")
+		ui.Dynamic(func() {
+			if a.AutoAcceptLAN.Get() {
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Align(s.Center), s.Gap(6), s.Padding(26, 0, 2)).Children(func() {
+					ui.Box().Style(s.TextColor(infoText)).Children(func() { icon(wifiIcon, 13) })
+					ui.Text("同局域网设备可直接连接 · 非同局域网仍需手动同意").Style(s.FontSize(11), s.TextColor(infoText), s.TextAlign(s.Center), s.LineHeight(1.5))
+				})
+				return
+			}
+			privacyNote("对方同意后才会采集和传输声音")
+		})
+	})
+}
+
+func (a *App) autoAcceptLANCard() {
+	ui.Dynamic(func() {
+		on := a.AutoAcceptLAN.Get()
+		bg := s.Hex("#EDF4F6")
+		border := line
+		iconBg := s.Hex("#E2EDF1")
+		iconColor := navy
+		descColor := mutedText
+		cardIcon := shieldIcon
+		descText := "关闭 · 收到请求时需手动点击同意"
+		if on {
+			bg = infoSoft
+			border = infoBorder
+			iconBg = infoIconBg
+			iconColor = infoText
+			descColor = infoText
+			cardIcon = wifiIcon
+			descText = "已开启 · 同局域网设备可直接连接"
+		}
+		ui.Row().Style(
+			s.Width(s.Fill), s.Margin(18, 0, 0), s.Padding(13, 14), s.Gap(12), s.Align(s.Center),
+			s.Radius(10), s.Background(bg), s.BorderWidth(1), s.BorderColor(border),
+		).Children(func() {
+			ui.Box().Style(
+				s.Width(34), s.Height(34), s.NoShrink(true), s.Radius(8),
+				s.Align(s.Center), s.Justify(s.Center),
+				s.Background(iconBg), s.TextColor(iconColor),
+			).Children(func() {
+				icon(cardIcon, 18)
+			})
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
+					ui.Text("自动接受同局域网请求").Style(s.FontSize(13), bold, s.TextColor(navy), oneLine)
+					if on {
+						ui.Box().Style(
+							s.Padding(2, 7), s.Radius(999),
+							s.Background(infoPillBg), s.BorderWidth(1), s.BorderColor(infoBorder),
+						).Children(func() {
+							ui.Text("已开启").Style(s.FontSize(10), bold, s.TextColor(infoText), oneLine)
+						})
+					}
+				})
+				ui.Text(descText).Style(s.FontSize(11), s.TextColor(descColor), s.LineHeight(1.45))
+			})
+			infoSwitch(a.AutoAcceptLAN, "自动接受同局域网请求", a.UpdateAutoAcceptLAN)
+		})
 	})
 }
 
@@ -412,10 +471,18 @@ func (a *App) connectedPage() {
 				pageHeading(sess.Peer.Name+" 的麦克风已接入", "远端麦克风已经成为这台电脑的音频输入。")
 			}
 
-			ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Padding(16, 0, 0)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center), s.Padding(16, 0, 0)).Children(func() {
 				statusDot(successText)
 				ui.Text(func() string { return "已连接 · " + a.LiveDuration.Get() }).Style(s.FontSize(12), s.TextColor(successText), bold)
 				ui.Spacer()
+				if sess.AutoAccepted {
+					ui.Box().Style(
+						s.Padding(2, 8), s.Radius(999),
+						s.Background(infoSoft), s.BorderWidth(1), s.BorderColor(infoBorder),
+					).Children(func() {
+						ui.Text("已自动接受").Style(s.FontSize(10), bold, s.TextColor(infoText), oneLine)
+					})
+				}
 				if !isSender {
 					ui.Text(a.LiveBufferDepth).Style(s.FontSize(11), muted)
 				}

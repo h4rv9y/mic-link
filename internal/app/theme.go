@@ -17,6 +17,12 @@ var (
 	successSoft = s.Hex("#E4EFE9")
 	warningText = s.Hex("#80540F")
 	warningSoft = s.Hex("#FBF0D9")
+	infoText    = s.Hex("#1E5F8A")
+	infoAccent  = s.Hex("#2B7CB3")
+	infoSoft    = s.Hex("#E5F1FA")
+	infoIconBg  = s.Hex("#CFE4F5")
+	infoBorder  = s.Hex("#9CC2DF")
+	infoPillBg  = s.Hex("#D4E8F8")
 	dangerText  = s.Hex("#A33D32")
 	white       = s.Hex("#FFFFFF")
 
