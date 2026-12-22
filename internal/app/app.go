@@ -3,12 +3,10 @@ package app
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/h4rv9y/mic-link/internal/session"
 )
 
 func (a *App) View() {
 	applyTheme()
-	a.bindSettingWatchers()
 	ui.Column().Style(windowStyle).Children(func() {
 		a.appHeader()
 		ui.Dynamic(func() {
@@ -44,47 +42,6 @@ func (a *App) View() {
 	})
 	a.manualIPDialog()
 	a.authorizationDialog()
-}
-
-func (a *App) bindSettingWatchers() {
-	ui.Watch(func() string { return a.DisplayName.Get() }, func(v, prev string) {
-		if a.syncingControls || prev == "" || v == prev {
-			return
-		}
-		go a.Manager.UpdateDisplayName(v)
-	})
-	ui.Watch(func() string { return a.InputDevice.Get() }, func(v, prev string) {
-		if a.syncingControls || prev == "" || v == prev || v == "未检测到麦克风" {
-			return
-		}
-		go func() {
-			_ = a.Manager.SetInputDevice(v)
-		}()
-	})
-	ui.Watch(func() bool { return a.DiscoveryEnabled.Get() }, func(v, prev bool) {
-		if a.syncingControls || v == prev {
-			return
-		}
-		go a.Manager.SetDiscoveryEnabled(v)
-	})
-	ui.Watch(func() bool { return a.AutoReconnect.Get() }, func(v, prev bool) {
-		if a.syncingControls || v == prev {
-			return
-		}
-		go a.Manager.SetAutoReconnect(v)
-	})
-	ui.Watch(func() float64 { return a.Gain.Get() }, func(v, prev float64) {
-		if a.syncingControls || a.ActiveDirection.Peek() != session.DirectionInbound {
-			return
-		}
-		a.Manager.SetGain(session.DirectionInbound, v)
-	})
-	ui.Watch(func() bool { return a.Muted.Get() }, func(v, prev bool) {
-		if a.syncingControls || a.ActiveDirection.Peek() != session.DirectionInbound {
-			return
-		}
-		a.Manager.SetMuted(session.DirectionInbound, v)
-	})
 }
 
 func (a *App) appHeader() {

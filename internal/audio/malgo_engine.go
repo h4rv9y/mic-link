@@ -1,9 +1,10 @@
+//go:build !darwin
+
 package audio
 
 import (
 	"errors"
 	"fmt"
-	"math"
 	"runtime"
 	"strings"
 	"sync"
@@ -12,6 +13,11 @@ import (
 
 	"github.com/h4rv9y/mic-link/internal/protocol"
 )
+
+// NewEngine returns the platform audio engine (miniaudio/malgo on non-macOS platforms).
+func NewEngine() Engine {
+	return NewMalgoEngine()
+}
 
 // MalgoEngine implements Engine using miniaudio via malgo (CoreAudio on macOS, WASAPI Shared on Windows).
 type MalgoEngine struct {
@@ -239,6 +245,10 @@ func chooseBestVirtual(devices []malgo.DeviceInfo) malgo.DeviceInfo {
 	return devices[0]
 }
 
+func setDevicePeriodConfig(cfg *malgo.DeviceConfig) {
+	cfg.PeriodSizeInMilliseconds = FrameDurationMs
+}
+
 func probePlayback48kLocked(ctx *malgo.AllocatedContext, id malgo.DeviceID) error {
 	deviceID := id
 	cfg := malgo.DefaultDeviceConfig(malgo.Playback)
@@ -247,7 +257,7 @@ func probePlayback48kLocked(ctx *malgo.AllocatedContext, id malgo.DeviceID) erro
 	cfg.Playback.ShareMode = malgo.Shared
 	cfg.Playback.DeviceID = deviceID.Pointer()
 	cfg.SampleRate = SampleRate
-	cfg.PeriodSizeInMilliseconds = FrameDurationMs
+	setDevicePeriodConfig(&cfg)
 
 	dev, err := malgo.InitDevice(ctx.Context, cfg, malgo.DeviceCallbacks{
 		Data: func(pOutput, pInput []byte, framecount uint32) {},
@@ -363,7 +373,7 @@ func (e *MalgoEngine) StartCapture(deviceName string, route *AudioRoute, meter *
 		c.Capture.ShareMode = malgo.Shared // Explicit WASAPI Shared mode; never Exclusive.
 		c.Capture.DeviceID = deviceID.Pointer()
 		c.SampleRate = SampleRate
-		c.PeriodSizeInMilliseconds = FrameDurationMs
+		setDevicePeriodConfig(&c)
 		c.Alsa.NoMMap = 1
 		return c
 	}
@@ -598,7 +608,7 @@ func (e *MalgoEngine) StartPlayback(receiveMode string, preferredDeviceName stri
 	cfg.Playback.ShareMode = malgo.Shared
 	cfg.Playback.DeviceID = deviceID.Pointer()
 	cfg.SampleRate = SampleRate
-	cfg.PeriodSizeInMilliseconds = FrameDurationMs
+	setDevicePeriodConfig(&cfg)
 	cfg.Alsa.NoMMap = 1
 
 	adapter := NewPlaybackAdapter(jitter)
@@ -643,46 +653,4 @@ func (e *MalgoEngine) StartPlayback(receiveMode string, preferredDeviceName stri
 		return nil, fmt.Errorf("无法启动音频输出 %q: %w", resolvedName, err)
 	}
 	return stream, nil
-}
-
-// smartStereoToMono mixes interleaved stereo float32 frames into mono without
-// losing 6 dB when a single microphone is connected to only Left or Right of a
-// 2-channel audio interface (e.g., Steinberg UR22C, Focusrite Scarlett).
-func smartStereoToMono(dst, interleaved []float32, curWL, curWR float32, leftEnv, rightEnv float64) (float32, float32, float64, float64) {
-	n := len(dst)
-	if n == 0 || len(interleaved) < n*2 {
-		return curWL, curWR, leftEnv, rightEnv
-	}
-
-	var sumL, sumR float64
-	for i := 0; i < n; i++ {
-		l := float64(interleaved[i*2])
-		r := float64(interleaved[i*2+1])
-		sumL += l * l
-		sumR += r * r
-	}
-	rmsL := math.Sqrt(sumL / float64(n))
-	rmsR := math.Sqrt(sumR / float64(n))
-
-	leftEnv = leftEnv*0.85 + rmsL*0.15
-	rightEnv = rightEnv*0.85 + rmsR*0.15
-
-	targetWL, targetWR := float32(0.5), float32(0.5)
-	const activeThresh = 0.0005 // ~ -66 dBFS
-	if leftEnv > activeThresh && leftEnv > rightEnv*6.0 {
-		targetWL, targetWR = 1.0, 0.0
-	} else if rightEnv > activeThresh && rightEnv > leftEnv*6.0 {
-		targetWL, targetWR = 0.0, 1.0
-	}
-
-	invN := float32(1.0) / float32(n)
-	stepL := (targetWL - curWL) * invN
-	stepR := (targetWR - curWR) * invN
-	wL, wR := curWL, curWR
-	for i := 0; i < n; i++ {
-		dst[i] = interleaved[i*2]*wL + interleaved[i*2+1]*wR
-		wL += stepL
-		wR += stepR
-	}
-	return targetWL, targetWR, leftEnv, rightEnv
 }

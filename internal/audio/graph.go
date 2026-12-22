@@ -65,6 +65,9 @@ func NewAudioRoute(sourceID, destinationID string) *AudioRoute {
 
 // SetGainDB sets the route gain in decibels, clamped to [-24, +24].
 func (r *AudioRoute) SetGainDB(db float64) {
+	if math.IsNaN(db) {
+		return
+	}
 	if db < -24 {
 		db = -24
 	} else if db > 24 {

@@ -206,7 +206,7 @@ func NewManager(opts Options) (*Manager, error) {
 	}
 	eng := opts.Engine
 	if eng == nil {
-		eng = audio.NewMalgoEngine()
+		eng = audio.NewEngine()
 	}
 
 	rootCtx, rootCancel := context.WithCancel(context.Background())

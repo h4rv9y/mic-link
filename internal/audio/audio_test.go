@@ -31,6 +31,13 @@ func TestPCM16ConversionAndGain(t *testing.T) {
 	if boost[0] != 0 || boost[1] != 0 {
 		t.Fatalf("expected silence when muted, got %v", boost)
 	}
+
+	route := NewAudioRoute("src", "dst")
+	route.SetGainDB(6.0)
+	route.SetGainDB(math.NaN())
+	if route.GainDB() != 6.0 {
+		t.Fatalf("expected NaN gain to be ignored, got %v", route.GainDB())
+	}
 }
 
 func TestJitterBufferReorderOverflowAndSilence(t *testing.T) {
@@ -122,16 +129,61 @@ func TestPlaybackAdapterNon480ChunkSize(t *testing.T) {
 	}
 }
 
-func TestMalgoEngineDiagnoseSmoke(t *testing.T) {
-	eng := NewMalgoEngine()
+func TestAudioEngineDiagnoseSmoke(t *testing.T) {
+	eng := NewEngine()
 	defer eng.Close()
 
+	caps, err := eng.ListCaptureDevices()
+	if err != nil {
+		t.Fatalf("ListCaptureDevices failed: %v", err)
+	}
+	plays, err := eng.ListPlaybackDevices()
+	if err != nil {
+		t.Fatalf("ListPlaybackDevices failed: %v", err)
+	}
+
 	diag := eng.Diagnose()
-	t.Logf("AudioInitError=%q PhysicalMics=%d PlaybackDevices=%d VirtualStatus=%s VirtualDriver=%q Detail=%q Perm=%s",
-		diag.AudioInitError, len(diag.PhysicalMics), len(diag.PlaybackDevices),
+	t.Logf("AudioInitError=%q Caps=%d Plays=%d PhysicalMics=%d PlaybackDevices=%d VirtualStatus=%s VirtualDriver=%q Detail=%q Perm=%s",
+		diag.AudioInitError, len(caps), len(plays), len(diag.PhysicalMics), len(diag.PlaybackDevices),
 		diag.VirtualDriverStatus, diag.VirtualDriverName, diag.VirtualDriverDetail, diag.PermissionState)
 	if diag.AudioInitError != "" {
-		t.Fatalf("malgo engine failed to initialize: %s", diag.AudioInitError)
+		t.Fatalf("audio engine failed to initialize: %s", diag.AudioInitError)
+	}
+}
+
+func TestMonoLinearResampler(t *testing.T) {
+	// 1:1 passthrough
+	r1 := newMonoLinearResampler(48000, 48000)
+	src := []float32{0.1, 0.2, 0.3, 0.4}
+	out := r1.Process(nil, src)
+	if len(out) != len(src) {
+		t.Fatalf("expected %d samples, got %d", len(src), len(out))
+	}
+	for i := range src {
+		if out[i] != src[i] {
+			t.Fatalf("sample %d mismatch: got %f want %f", i, out[i], src[i])
+		}
+	}
+
+	// 44.1 kHz -> 48 kHz over 1 second (44100 input -> ~48000 output)
+	rUp := newMonoLinearResampler(44100, 48000)
+	var dst []float32
+	totalOut := 0
+	chunk := make([]float32, 441)
+	for c := 0; c < 100; c++ {
+		for i := range chunk {
+			chunk[i] = 0.5
+		}
+		dst = rUp.Process(dst, chunk)
+		totalOut += len(dst)
+		for _, v := range dst {
+			if math.Abs(float64(v-0.5)) > 1e-5 {
+				t.Fatalf("expected constant DC 0.5 after resample, got %f", v)
+			}
+		}
+	}
+	if totalOut < 47990 || totalOut > 48010 {
+		t.Fatalf("expected ~48000 resampled samples, got %d", totalOut)
 	}
 }
 

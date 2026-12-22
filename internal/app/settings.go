@@ -15,18 +15,18 @@ func (a *App) settingsPage() {
 		pageHeading("设置与设备检查", a.DisplayName.Peek()+" · "+a.Platform)
 		settingsGroup("本机", func() {
 			settingRow("显示名称", func() {
-				ui.TextInput(a.DisplayName).Label("本机显示名称").Style(s.Width(210))
+				ui.TextInput(a.DisplayName).Label("本机显示名称").Style(s.Width(210)).OnChange(a.UpdateDisplayName)
 			})
 			settingRow("默认麦克风", func() {
-				ui.Select(a.InputDevice, a.InputOptions).Label("默认麦克风").Style(s.Width(210))
+				ui.Select(a.InputDevice, a.InputOptions).Label("默认麦克风").Style(s.Width(210)).OnChange(a.UpdateInputDevice)
 			})
 		})
 		settingsGroup("连接", func() {
 			settingRow("自动发现附近设备", func() {
-				ui.Switch(a.DiscoveryEnabled, "").Label("自动发现附近设备")
+				ui.Switch(a.DiscoveryEnabled, "").Label("自动发现附近设备").OnChange(a.UpdateDiscoveryEnabled)
 			})
 			settingRow("网络恢复后自动重连", func() {
-				ui.Switch(a.AutoReconnect, "").Label("网络恢复后自动重连")
+				ui.Switch(a.AutoReconnect, "").Label("网络恢复后自动重连").OnChange(a.UpdateAutoReconnect)
 			})
 			settingRow("音频 / 控制端口", func() {
 				ui.Text(func() string {

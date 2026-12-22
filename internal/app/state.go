@@ -231,7 +231,6 @@ type App struct {
 	snapMu           sync.Mutex
 	pendingSnap      *session.Snapshot
 	snapScheduled    bool
-	syncingControls  bool
 	userBrowsingHome bool
 	lastResultTime   time.Time
 	lastInboundID    string
@@ -290,12 +289,10 @@ func New() (*App, error) {
 	a.Manager = mgr
 
 	initial := mgr.Snapshot()
-	a.syncingControls = true
 	a.DisplayName.Set(initial.Config.DisplayName)
 	a.InputDevice.Set(initial.Config.InputDeviceName)
 	a.AutoReconnect.Set(initial.Config.AutoReconnect)
 	a.DiscoveryEnabled.Set(initial.Config.DiscoveryEnabled)
-	a.syncingControls = false
 	a.applySnapshot(initial)
 
 	return a, nil
@@ -384,9 +381,7 @@ func (a *App) applySnapshot(snap session.Snapshot) {
 	a.InputOptions.Set(inputOpts)
 
 	if snap.Config.InputDeviceName != "" && a.InputDevice.Peek() != snap.Config.InputDeviceName {
-		a.syncingControls = true
 		a.InputDevice.Set(snap.Config.InputDeviceName)
-		a.syncingControls = false
 	}
 
 	inSess := sessionFromSnapshot(snap.Inbound)
@@ -419,7 +414,13 @@ func (a *App) applySnapshot(snap session.Snapshot) {
 	} else if newOut {
 		a.ActiveDirection.Set(session.DirectionOutbound)
 		a.userBrowsingHome = false
-		a.syncControlsFromSession(outSess)
+	}
+
+	if a.ActiveDirection.Peek() == session.DirectionInbound && inSess == nil && outSess != nil {
+		a.ActiveDirection.Set(session.DirectionOutbound)
+	} else if a.ActiveDirection.Peek() == session.DirectionOutbound && outSess == nil && inSess != nil {
+		a.ActiveDirection.Set(session.DirectionInbound)
+		a.syncControlsFromSession(inSess)
 	}
 
 	// Update high-frequency telemetry for the currently focused session.
@@ -451,15 +452,6 @@ func (a *App) applySnapshot(snap session.Snapshot) {
 	}
 
 	focused := focusedRaw
-	if focused != nil {
-		if a.ActiveDirection.Peek() == session.DirectionInbound && inSess == nil && outSess != nil {
-			a.ActiveDirection.Set(session.DirectionOutbound)
-			a.syncControlsFromSession(outSess)
-		} else if a.ActiveDirection.Peek() == session.DirectionOutbound && outSess == nil && inSess != nil {
-			a.ActiveDirection.Set(session.DirectionInbound)
-			a.syncControlsFromSession(inSess)
-		}
-	}
 
 	if focused == nil {
 		if curPage == "pending" || curPage == "connecting" || curPage == "connected" || curPage == "interrupted" {
@@ -511,10 +503,60 @@ func (a *App) syncControlsFromSession(s *Session) {
 	if s == nil || s.Direction != session.DirectionInbound {
 		return
 	}
-	a.syncingControls = true
 	a.Gain.Set(s.GainDB)
 	a.Muted.Set(s.Muted)
-	a.syncingControls = false
+}
+
+// SetInboundGain applies the user's live gain adjustment to the inbound audio route.
+func (a *App) SetInboundGain(gainDB float64) {
+	if a.Manager == nil {
+		return
+	}
+	a.Manager.SetGain(session.DirectionInbound, gainDB)
+}
+
+// ToggleInboundMute toggles mute on the inbound audio route.
+func (a *App) ToggleInboundMute() {
+	muted := !a.Muted.Peek()
+	a.Muted.Set(muted)
+	if a.Manager == nil {
+		return
+	}
+	a.Manager.SetMuted(session.DirectionInbound, muted)
+}
+
+func (a *App) UpdateDisplayName() {
+	v := a.DisplayName.Peek()
+	if v == "" || a.Manager == nil {
+		return
+	}
+	go a.Manager.UpdateDisplayName(v)
+}
+
+func (a *App) UpdateInputDevice() {
+	v := a.InputDevice.Peek()
+	if v == "" || v == "未检测到麦克风" || a.Manager == nil {
+		return
+	}
+	go func() {
+		_ = a.Manager.SetInputDevice(v)
+	}()
+}
+
+func (a *App) UpdateDiscoveryEnabled() {
+	if a.Manager == nil {
+		return
+	}
+	v := a.DiscoveryEnabled.Peek()
+	go a.Manager.SetDiscoveryEnabled(v)
+}
+
+func (a *App) UpdateAutoReconnect() {
+	if a.Manager == nil {
+		return
+	}
+	v := a.AutoReconnect.Peek()
+	go a.Manager.SetAutoReconnect(v)
 }
 
 // FocusedSession returns the currently focused active session (reactive via Get).
@@ -537,10 +579,20 @@ func (a *App) FocusSession(dir string) {
 	a.ActiveDirection.Set(dir)
 	a.userBrowsingHome = false
 	var target *Session
-	if dir == session.DirectionOutbound {
-		target = a.OutboundSession.Peek()
-	} else {
-		target = a.InboundSession.Peek()
+	if a.Manager != nil {
+		snap := a.Manager.Snapshot()
+		if dir == session.DirectionOutbound {
+			target = sessionFromSnapshot(snap.Outbound)
+		} else {
+			target = sessionFromSnapshot(snap.Inbound)
+		}
+	}
+	if target == nil {
+		if dir == session.DirectionOutbound {
+			target = a.OutboundSession.Peek()
+		} else {
+			target = a.InboundSession.Peek()
+		}
 	}
 	if target == nil {
 		a.Page.Set("home")

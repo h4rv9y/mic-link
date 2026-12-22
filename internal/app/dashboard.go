@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"math"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -112,7 +113,7 @@ func (a *App) activeSessionChip(sess *Session, title string) {
 		statusDot(dotColor)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Start), s.Gap(2)).Children(func() {
 			ui.Text(title).Style(s.FontSize(12), bold, oneLine)
-			ui.Text(sess.Source + " → " + sess.Output).Style(s.FontSize(10), muted, oneLine)
+			ui.Text(sess.Source+" → "+sess.Output).Style(s.FontSize(10), muted, oneLine)
 		})
 		icon(chevronIcon, 15)
 	})
@@ -172,7 +173,7 @@ func (a *App) configurePage() {
 			if a.Direction.Get() == session.DirectionOutbound {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(19, 0, 0)).Children(func() {
 					ui.Text("本机麦克风").Style(fieldLabel)
-					ui.Select(a.InputDevice, a.InputOptions).Label("本机麦克风").Style(s.Width(s.Fill))
+					ui.Select(a.InputDevice, a.InputOptions).Label("本机麦克风").Style(s.Width(s.Fill)).OnChange(a.UpdateInputDevice)
 				})
 				diag := a.Diagnostics.Get()
 				if diag.PermissionState == audio.PermissionDenied {
@@ -248,19 +249,19 @@ func (a *App) configurePage() {
 					if peer.VirtualReady {
 						ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Padding(15, 0, 0)).Children(func() {
 							ui.Box().Style(s.TextColor(successText)).Children(func() { icon(checkIcon, 15) })
-							ui.Text(peer.Name + " 的 " + virtualName + " 已就绪 · 48 kHz").Style(s.FontSize(11), s.TextColor(successText))
+							ui.Text(peer.Name+" 的 "+virtualName+" 已就绪 · 48 kHz").Style(s.FontSize(11), s.TextColor(successText))
 						})
 					} else {
 						ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Padding(15, 0, 0)).Children(func() {
 							ui.Box().Style(s.TextColor(warningText)).Children(func() { icon(alertIcon, 15) })
-							ui.Text(peer.Name + " 未检测到 " + virtualName + "，对方可能无法以虚拟麦克风接收").Style(s.Grow(1), s.FontSize(11), s.TextColor(warningText), s.LineHeight(1.45))
+							ui.Text(peer.Name+" 未检测到 "+virtualName+"，对方可能无法以虚拟麦克风接收").Style(s.Grow(1), s.FontSize(11), s.TextColor(warningText), s.LineHeight(1.45))
 						})
 					}
 				}
 			} else {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Padding(15, 0, 0)).Children(func() {
 					ui.Box().Style(s.TextColor(successText)).Children(func() { icon(checkIcon, 15) })
-					ui.Text(receiverName + " 默认扬声器已就绪").Style(s.FontSize(11), s.TextColor(successText))
+					ui.Text(receiverName+" 默认扬声器已就绪").Style(s.FontSize(11), s.TextColor(successText))
 				})
 				if direction == session.DirectionInbound && a.OutboundSession.Get() != nil {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Padding(8, 0, 0)).Children(func() {
@@ -430,7 +431,7 @@ func (a *App) connectedPage() {
 			if isSender {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(14, 0, 0)).Children(func() {
 					ui.Text("本机麦克风").Style(fieldLabel)
-					ui.Select(a.InputDevice, a.InputOptions).Label("本机麦克风").Style(s.Width(s.Fill))
+					ui.Select(a.InputDevice, a.InputOptions).Label("本机麦克风").Style(s.Width(s.Fill)).OnChange(a.UpdateInputDevice)
 				})
 			}
 
@@ -446,7 +447,7 @@ func (a *App) connectedPage() {
 
 			if !isSender {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Padding(18, 0, 0)).Children(func() {
-					ui.Button("").Label("静音").Style(iconButton).OnClick(func() { a.Muted.Set(!a.Muted.Peek()) }).Children(func() {
+					ui.Button("").Label("静音").Style(iconButton).OnClick(a.ToggleInboundMute).Children(func() {
 						ui.Dynamic(func() {
 							if a.Muted.Get() {
 								icon(muteIcon, 18)
@@ -455,7 +456,9 @@ func (a *App) connectedPage() {
 							}
 						})
 					})
-					ui.Slider(a.Gain, -24, 24).Label("增益，0 dB 为原始音量").Style(s.Grow(1))
+					ui.Slider(a.Gain, -24, 24).Label("增益，0 dB 为原始音量").Style(s.Grow(1)).OnChange(func() {
+						a.SetInboundGain(a.Gain.Peek())
+					})
 					ui.Text(func() string { return formatGain(a.Gain.Get()) }).Style(s.FontSize(11), muted, s.Width(48), s.TextAlign(s.End))
 				})
 			}
@@ -690,8 +693,12 @@ func statSignalLabel(value, label *ui.Signal[string]) {
 }
 
 func formatGain(gain float64) string {
-	if gain > 0 {
-		return fmt.Sprintf("+%.0f dB", gain)
+	rounded := math.Round(gain)
+	if rounded == 0 {
+		return "0 dB"
 	}
-	return fmt.Sprintf("%.0f dB", gain)
+	if rounded > 0 {
+		return fmt.Sprintf("+%.0f dB", rounded)
+	}
+	return fmt.Sprintf("%.0f dB", rounded)
 }
